@@ -19,14 +19,24 @@ if (is_file($envFile)) {
     }
 }
 
+$isHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
+    || (strtolower($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https');
+$cookieSecureEnv = getenv('COOKIE_SECURE');
+
+$dbUrl = getenv('DATABASE_URL');
+$dbParts = ($dbUrl !== false && $dbUrl !== '') ? parse_url($dbUrl) : [];
+
 return [
     'api_key'        => getenv('GEMINI_API_KEY') ?: '', 
-    'allowed_origin' => getenv('ALLOWED_ORIGIN') ?: 'http://localhost:5500', // adresse du frontend 
+    'allowed_origin' => getenv('ALLOWED_ORIGIN') ?: 'http://localhost:5500,http://127.0.0.1:5500', // origines frontend autorisées (séparées par des virgules)
     'model'          => getenv('GEMINI_MODEL') ?: 'gemini-3.8-flash',   // Modèle Google AI Studio actif
     'fallback_model' => getenv('GEMINI_FALLBACK_MODEL') ?: 'gemini-3.1-flash-lite', // Modèle de secours
     'use_search'     => filter_var(getenv('USE_SEARCH') ?: false, FILTER_VALIDATE_BOOLEAN),
-    'cookie_secure'   => filter_var(getenv('COOKIE_SECURE') ?: false, FILTER_VALIDATE_BOOLEAN), // true en HTTPS
-    'cookie_samesite' => getenv('COOKIE_SAMESITE') ?: 'Lax', // 'None' si frontend et backend sont sur domaines différents
+    'debug'          => filter_var(getenv('APP_DEBUG') ?: false, FILTER_VALIDATE_BOOLEAN),
+    'cookie_secure'   => $cookieSecureEnv !== false && $cookieSecureEnv !== ''
+        ? filter_var($cookieSecureEnv, FILTER_VALIDATE_BOOLEAN)
+        : $isHttps, // true automatiquement en HTTPS (Render), false en HTTP local
+    'cookie_samesite' => getenv('COOKIE_SAMESITE') ?: 'Lax', // 'None' uniquement si frontend et backend sont sur des domaines différents
     'mail' => [
         'driver'     => getenv('MAIL_DRIVER') ?: 'log',  // 'log' = logs/mail.log ; 'brevo' = vrais emails
         'api_key'    => getenv('BREVO_API_KEY') ?: '',
@@ -34,10 +44,10 @@ return [
         'from_name'  => getenv('BREVO_FROM_NAME') ?: 'Sekou',
     ],
     'db' => [
-        'host' => getenv('DB_HOST') ?: '127.0.0.1',
-        'port' => (int) (getenv('DB_PORT') ?: 5432),
-        'name' => getenv('DB_NAME') ?: 'assistant_ia',
-        'user' => getenv('DB_USER') ?: 'postgres',
-        'pass' => getenv('DB_PASS') ?: '',
+        'host' => getenv('DB_HOST') ?: ($dbParts['host'] ?? '127.0.0.1'),
+        'port' => (int) (getenv('DB_PORT') ?: ($dbParts['port'] ?? 5432)),
+        'name' => getenv('DB_NAME') ?: (isset($dbParts['path']) ? ltrim($dbParts['path'], '/') : 'assistant_ia'),
+        'user' => getenv('DB_USER') ?: (isset($dbParts['user']) ? urldecode($dbParts['user']) : 'postgres'),
+        'pass' => getenv('DB_PASS') ?: (isset($dbParts['pass']) ? urldecode($dbParts['pass']) : ''),
     ],
 ];

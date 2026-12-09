@@ -2,7 +2,19 @@
 $config = require __DIR__ . '/config.php';
 
 header('Content-Type: application/json; charset=utf-8');
-header('Access-Control-Allow-Origin: ' . $config['allowed_origin']);
+$allowedOrigins = array_values(array_filter(array_map('trim', explode(',', (string) ($config['allowed_origin'] ?? '')))));
+$requestOrigin  = $_SERVER['HTTP_ORIGIN'] ?? '';
+$isHttpsReq     = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
+    || (strtolower($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https');
+$sameOrigin     = !empty($_SERVER['HTTP_HOST']) ? (($isHttpsReq ? 'https' : 'http') . '://' . $_SERVER['HTTP_HOST']) : '';
+
+$allowOrigin = $allowedOrigins[0] ?? '';
+if ($requestOrigin !== '' && ($requestOrigin === $sameOrigin || in_array($requestOrigin, $allowedOrigins, true))) {
+    $allowOrigin = $requestOrigin;
+}
+if ($allowOrigin !== '') {
+    header('Access-Control-Allow-Origin: ' . $allowOrigin);
+}
 header('Access-Control-Allow-Credentials: true'); // nécessaire pour le cookie de session
 header('Access-Control-Allow-Headers: Content-Type');
 header('Access-Control-Allow-Methods: GET, POST, OPTIONS');
@@ -51,7 +63,8 @@ function db(): PDO {
             );
         } catch (PDOException $e) {
             error_log($e->getMessage());
-            fail(500, 'Connexion PostgreSQL impossible : ' . $e->getMessage());
+            $detail = !empty($config['debug']) ? ' : ' . $e->getMessage() : '.';
+            fail(500, 'Connexion PostgreSQL impossible' . $detail);
         }
     }
     return $pdo;

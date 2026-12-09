@@ -1,4 +1,4 @@
-const API_URL = "http://localhost:8000"; 
+const API_URL = window.SEKOU_API_URL ?? "/api";
 
 const errorBox = document.getElementById("error");
 const infoBox = document.getElementById("info");
@@ -32,6 +32,9 @@ showInfo("");
 
 // Appel POST vers auth.php (le cookie de session est géré par le navigateur)
 async function post(action, data) {
+if (location.protocol === "file:") {
+    throw new Error("Ouvre cette page via un serveur web local (ex: Live Server http://localhost:5500), pas directement en double-cliquant sur le fichier HTML.");
+}
 let res;
 try {
     res = await fetch(`${API_URL}/auth.php?action=${action}`, {
@@ -212,7 +215,11 @@ run(resetForm.querySelector("button[type=submit]"), async () => {
 // ===== Démarrage =====
 show("choice");
 
-// Si déjà connecté alors on va directement au chat
-fetch(`${API_URL}/auth.php?action=me`, { credentials: "include" })
-.then((r) => { if (r.ok) location.href = "index.html"; })
-.catch(() => {});
+if (location.protocol === "file:") {
+    showError("Page ouverte en mode fichier (file://). Lance Live Server (http://localhost:5500) pour éviter le blocage CORS.");
+} else {
+    // Si déjà connecté alors on va directement au chat
+    fetch(`${API_URL}/auth.php?action=me`, { credentials: "include" })
+    .then((r) => { if (r.ok) location.href = "index.html"; })
+    .catch(() => {});
+}

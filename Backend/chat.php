@@ -21,13 +21,27 @@ if (empty($config['api_key'])) {
 }
 
 // Préparation des éléments multimédias / fichiers pour Gemini
+if (!is_array($files)) {
+    fail(400, 'Format de fichiers invalide.');
+}
+if (count($files) > 5) {
+    fail(400, 'Maximum 5 fichiers par message.');
+}
+
+const MAX_FILE_B64_BYTES = 28 * 1024 * 1024; // ~20 Mo décodé en base64
 $currentParts = [];
 foreach ($files as $f) {
-    $mime = $f['type'] ?? '';
-    $data = $f['data'] ?? '';
-    if ($mime && $data) {
+    if (!is_array($f)) {
+        continue;
+    }
+    $mime = trim((string) ($f['type'] ?? ''));
+    $data = (string) ($f['data'] ?? '');
+    if ($mime !== '' && $data !== '') {
         if (strpos($data, ',') !== false) {
             $data = explode(',', $data, 2)[1];
+        }
+        if (strlen($data) > MAX_FILE_B64_BYTES) {
+            fail(413, 'Un fichier dépasse la taille maximale autorisée (20 Mo).');
         }
         $currentParts[] = [
             'inlineData' => [
@@ -140,7 +154,7 @@ if ($status === 0) {
 
 if ($response === false || $status !== 200) {
     error_log("Erreur API Gemini ($status): " . $response);
-    $detail = json_decode((string) $response, true)['error']['message'] ?? 'Vérifie ta clé et le modèle dans config.php.';
+    $detail = json_decode((string) $response, true)['error']['message'] ?? 'Vérifie ta clé API et le modèle configurés.';
     fail(502, "Erreur de l'API ($status) : $detail");
 }
 

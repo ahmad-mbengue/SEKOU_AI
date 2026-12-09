@@ -1,4 +1,4 @@
-const API_URL = "https://sekou-backend.onrender.com"; // adresse du backend Render 
+const API_URL = window.SEKOU_API_URL ?? "/api"; // adresse dynamique du backend (local ou Render) 
 
 //  Éléments de la page 
 const appContainer = document.querySelector(".app");
@@ -269,6 +269,7 @@ function renderAttachments() {
     removeBtn.innerHTML = '<svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
     removeBtn.addEventListener("click", (e) => {
       e.stopPropagation();
+      if (f.previewUrl) URL.revokeObjectURL(f.previewUrl);
       attachedFiles.splice(idx, 1);
       renderAttachments();
       updateRightButton();
@@ -457,6 +458,172 @@ function scrollToBottom() {
   scroller.scrollTop = scroller.scrollHeight;
 }
 
+// Formatage inline sécurisé (**gras**, *italique*, `code`, [lien](url))
+function appendInlineFormatted(container, text) {
+  const regex = /(\*\*([^*]+?)\*\*|__([^_]+?)__|`([^`]+?)`|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|\*([^*\s][^*]*?[^*\s]|[^*\s])\*)/g;
+  let lastIndex = 0;
+  let match;
+  while ((match = regex.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      container.appendChild(document.createTextNode(text.slice(lastIndex, match.index)));
+    }
+    if (match[2] !== undefined || match[3] !== undefined) {
+      const strong = document.createElement("strong");
+      strong.textContent = match[2] ?? match[3];
+      container.appendChild(strong);
+    } else if (match[4] !== undefined) {
+      const code = document.createElement("code");
+      code.className = "md-code";
+      code.textContent = match[4];
+      container.appendChild(code);
+    } else if (match[5] !== undefined && match[6] !== undefined) {
+      const a = document.createElement("a");
+      a.className = "md-link";
+      a.href = match[6];
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+      a.textContent = match[5];
+      container.appendChild(a);
+    } else if (match[7] !== undefined) {
+      const em = document.createElement("em");
+      em.textContent = match[7];
+      container.appendChild(em);
+    }
+    lastIndex = regex.lastIndex;
+  }
+  if (lastIndex < text.length) {
+    container.appendChild(document.createTextNode(text.slice(lastIndex)));
+  }
+}
+
+// Mise en forme Markdown sécurisée sans innerHTML (# titres, ###1, listes, code, citations, gras)
+function renderFormattedText(container, content, fullMarkdown = true) {
+  container.textContent = "";
+  if (!fullMarkdown) {
+    appendInlineFormatted(container, content);
+    return;
+  }
+
+  container.classList.add("msg-formatted");
+  const lines = String(content || "").replace(/\r\n?/g, "\n").split("\n");
+  let i = 0;
+
+  while (i < lines.length) {
+    const line = lines[i];
+
+    // Bloc de code ```
+    const fence = line.match(/^\s*```(.*)$/);
+    if (fence) {
+      const codeLines = [];
+      i++;
+      while (i < lines.length && !/^\s*```\s*$/.test(lines[i])) {
+        codeLines.push(lines[i]);
+        i++;
+      }
+      if (i < lines.length) i++;
+      const pre = document.createElement("pre");
+      pre.className = "md-pre";
+      const code = document.createElement("code");
+      code.textContent = codeLines.join("\n");
+      pre.appendChild(code);
+      container.appendChild(pre);
+      continue;
+    }
+
+    // Ligne vide
+    if (line.trim() === "") {
+      i++;
+      continue;
+    }
+
+    // Séparateur ---
+    if (/^\s*([-*_])\1{2,}\s*$/.test(line)) {
+      const hr = document.createElement("hr");
+      hr.className = "md-hr";
+      container.appendChild(hr);
+      i++;
+      continue;
+    }
+
+    // Titres (#, ##, ###, ###1, etc.)
+    const heading = line.match(/^\s*(#{2,6}|#(?=\s))(?!#)\s*(.+)$/);
+    if (heading) {
+      const level = Math.min(6, heading[1].length);
+      const h = document.createElement("h" + level);
+      h.className = `md-h md-h${level}`;
+      appendInlineFormatted(h, heading[2].trim());
+      container.appendChild(h);
+      i++;
+      continue;
+    }
+
+    // Citations >
+    if (/^\s*>\s?/.test(line)) {
+      const quoteLines = [];
+      while (i < lines.length && /^\s*>\s?/.test(lines[i])) {
+        quoteLines.push(lines[i].replace(/^\s*>\s?/, ""));
+        i++;
+      }
+      const bq = document.createElement("blockquote");
+      bq.className = "md-quote";
+      appendInlineFormatted(bq, quoteLines.join("\n"));
+      container.appendChild(bq);
+      continue;
+    }
+
+    // Liste à puces (- / * / •)
+    if (/^\s*[-*•]\s+/.test(line)) {
+      const ul = document.createElement("ul");
+      ul.className = "md-list";
+      while (i < lines.length && /^\s*[-*•]\s+/.test(lines[i])) {
+        const li = document.createElement("li");
+        appendInlineFormatted(li, lines[i].replace(/^\s*[-*•]\s+/, ""));
+        ul.appendChild(li);
+        i++;
+      }
+      container.appendChild(ul);
+      continue;
+    }
+
+    // Liste numérotée (1. / 2) )
+    const olFirst = line.match(/^\s*(\d+)[.)]\s+(.+)$/);
+    if (olFirst) {
+      const ol = document.createElement("ol");
+      ol.className = "md-list";
+      if (Number(olFirst[1]) > 1) ol.start = Number(olFirst[1]);
+      while (i < lines.length) {
+        const m = lines[i].match(/^\s*\d+[.)]\s+(.+)$/);
+        if (!m) break;
+        const li = document.createElement("li");
+        appendInlineFormatted(li, m[1]);
+        ol.appendChild(li);
+        i++;
+      }
+      container.appendChild(ol);
+      continue;
+    }
+
+    // Paragraphe standard
+    const paraLines = [];
+    while (
+      i < lines.length &&
+      lines[i].trim() !== "" &&
+      !/^\s*(```|(?:#{2,6}|#(?=\s))(?!#)\s*\S|>\s?|[-*•]\s+|\d+[.)]\s+\S|([-*_])\1{2,}\s*$)/.test(lines[i])
+    ) {
+      paraLines.push(lines[i]);
+      i++;
+    }
+    if (paraLines.length === 0) {
+      paraLines.push(lines[i]);
+      i++;
+    }
+    const p = document.createElement("p");
+    p.className = "md-p";
+    appendInlineFormatted(p, paraLines.join("\n"));
+    container.appendChild(p);
+  }
+}
+
 function add(role, content, extra = "", files = []) {
   if (welcomeEl.isConnected) welcomeEl.remove();
   const d = document.createElement("div");
@@ -484,9 +651,9 @@ function add(role, content, extra = "", files = []) {
   }
 
   if (content) {
-    const textSpan = document.createElement("span");
+    const textSpan = document.createElement("div");
     textSpan.className = "msg-text";
-    textSpan.textContent = content;
+    renderFormattedText(textSpan, content, role === "bot");
     d.appendChild(textSpan);
   }
 
@@ -500,14 +667,30 @@ function showWelcome() {
   chat.appendChild(welcomeEl);
 }
 
-// Synthèse vocale
+// Nettoyage du texte avant lecture vocale (supprime *, virgules, parenthèses, markdown, liens, emojis)
+function cleanTextForSpeech(t) {
+  return String(t || "")
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/https?:\/\/\S+/gi, "")
+    .replace(/[*#`_~>|•◦▪—–"«»()\[\]{}\/\\]/g, " ")
+    .replace(/,(?!\d)|(?<!\d),/g, " ")
+    .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+// Synthèse vocale (active uniquement en mode mains libres)
 function speak(t, done) {
-  if (!speakBox || !speakBox.checked || !("speechSynthesis" in window)) {
+  if (!handsFree || (speakBox && !speakBox.checked) || !("speechSynthesis" in window)) {
     if (done) done();
     return;
   }
   speechSynthesis.cancel();
-  const cleanText = t.replace(/[*#`_~]/g, "").trim();
+  const cleanText = cleanTextForSpeech(t);
+  if (!cleanText) {
+    if (done) done();
+    return;
+  }
   const u = new SpeechSynthesisUtterance(cleanText);
   currentUtterance = u;
   u.lang = "fr-FR";
@@ -640,6 +823,10 @@ document.getElementById("new-chat-top").addEventListener("click", newChat);
 
 // Démarrage
 async function init() {
+  if (location.protocol === "file:") {
+    add("bot", "Page ouverte directement depuis l'explorateur (file://). Utilise Live Server (http://localhost:5500) pour contacter le backend.");
+    return;
+  }
   try {
     const r = await api("/auth.php?action=me");
     user = (await r.json()).user;
@@ -654,11 +841,87 @@ async function init() {
   popoverName.textContent = shown;
   popoverAvatar.textContent = shown.charAt(0);
 
-  setConversation(localStorage.getItem("conversationId:" + user.id) || crypto.randomUUID());
+  const hashMatch = location.hash.match(/^#chat=([a-zA-Z0-9-]{8,36})$/);
+  const initialId = hashMatch ? hashMatch[1] : (localStorage.getItem("conversationId:" + user.id) || crypto.randomUUID());
+  setConversation(initialId);
   await loadHistory();
   refreshList();
 }
 init();
+
+// Animation d'attente dynamique (style Claude / Gemini)
+function startThinkingAnimation(files = []) {
+  const hasFiles = files.length > 0;
+  const allImages = hasFiles && files.every((f) => f.type && f.type.startsWith("image/"));
+
+  let steps;
+  if (allImages) {
+    steps = [
+      "J'observe l'image…",
+      "J'analyse les détails visuels…",
+      "Je cogite…",
+      "Je rédige l'explication…",
+      "Je peaufine la réponse…",
+    ];
+  } else if (hasFiles) {
+    steps = [
+      "Je scanne le document…",
+      "J'extrais les informations clés…",
+      "Je cogite…",
+      "Je structure l'explication…",
+      "Je rédige la réponse…",
+    ];
+  } else {
+    steps = [
+      "Je réfléchis…",
+      "Je cogite…",
+      "J'organise les idées…",
+      "Je rédige une réponse optimale…",
+    ];
+  }
+
+  const bubble = add("bot", "", "wait");
+  const wrap = document.createElement("span");
+  wrap.className = "thinking-wrap";
+  wrap.innerHTML =
+    '<svg class="thinking-spark" viewBox="0 0 24 24" aria-hidden="true">' +
+    '<path fill="currentColor" stroke="none" d="M12 2l2.2 7.8L22 12l-7.8 2.2L12 22l-2.2-7.8L2 12l7.8-2.2z"/>' +
+    '</svg>';
+
+  const label = document.createElement("span");
+  label.className = "thinking-label";
+  label.textContent = steps[0];
+
+  const dots = document.createElement("span");
+  dots.className = "thinking-dots";
+  dots.setAttribute("aria-hidden", "true");
+  dots.innerHTML = "<span></span><span></span><span></span>";
+
+  wrap.appendChild(label);
+  wrap.appendChild(dots);
+  bubble.appendChild(wrap);
+  scrollToBottom();
+
+  let stepIdx = 0;
+  const timer = setInterval(() => {
+    if (!bubble.isConnected) {
+      clearInterval(timer);
+      return;
+    }
+    stepIdx = stepIdx < steps.length - 1 ? stepIdx + 1 : Math.max(0, steps.length - 2);
+    label.style.animation = "none";
+    void label.offsetWidth;
+    label.style.animation = "";
+    label.textContent = steps[stepIdx];
+  }, 2100);
+
+  return {
+    bubble,
+    stop() {
+      clearInterval(timer);
+    },
+  };
+}
 
 // Envoi d'un message avec pièces jointes
 async function send(message = "") {
@@ -676,7 +939,8 @@ async function send(message = "") {
   const id = conversationId;
   busy = true;
   const meBubble = add("me", message, "", currentFiles);
-  const wait = add("bot", "Je réfléchis…", "wait");
+  const thinking = startThinkingAnimation(currentFiles);
+  const wait = thinking.bubble;
 
   try {
     const r = await postJson("/chat.php", {
@@ -686,16 +950,23 @@ async function send(message = "") {
     });
     const data = await r.json();
     if (!r.ok) throw new Error(data.error);
+    thinking.stop();
     if (id !== conversationId) return;
 
     busy = false;
     wait.className = "msg bot";
-    wait.textContent = data.reply;
+    wait.textContent = "";
+    const replySpan = document.createElement("div");
+    replySpan.className = "msg-text";
+    renderFormattedText(replySpan, data.reply, true);
+    wait.appendChild(replySpan);
     scrollToBottom();
     refreshList();
     speak(data.reply, () => { if (handsFree) startListening(); });
   } catch (e) {
+    thinking.stop();
     busy = false;
+    wait.className = "msg bot";
     wait.textContent = "Erreur : " + e.message + " ";
     const retry = document.createElement("button");
     retry.type = "button";
@@ -752,6 +1023,9 @@ function startListening() {
 function setHandsFree(on, message) {
   handsFree = on;
   handsFreeBtn.setAttribute("aria-pressed", String(on));
+  if (!on && "speechSynthesis" in window) {
+    speechSynthesis.cancel();
+  }
   if (message) add("bot", message);
 }
 

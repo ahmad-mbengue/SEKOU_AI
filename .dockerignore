@@ -1,0 +1,12 @@
+.git
+.env
+.env.*
+logs/
+*.log
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+scripts/
+README.md
+render.yaml

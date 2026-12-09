@@ -1,25 +1,48 @@
+databases:
+  - name: sekou-db
+    databaseName: assistant_ia
+    user: sekou_user
+    plan: free
+
 services:
   - type: web
-    name: sekou-backend
-    env: docker
+    name: sekou-ai
+    runtime: docker
     plan: free
-    region: oregon
     dockerfilePath: ./Dockerfile
-    healthCheckPath: /health.php
+    healthCheckPath: /api/health.php
     envVars:
-      GEMINI_API_KEY: "${GEMINI_API_KEY}"
-      DB_HOST: "${DB_HOST}"
-      DB_PORT: "${DB_PORT}"
-      DB_NAME: "${DB_NAME}"
-      DB_USER: "${DB_USER}"
-      DB_PASS: "${DB_PASS}"
-
-  - type: static
-    name: sekou-frontend
-    env: static
-    plan: free
-    region: oregon
-    buildCommand: ""
-    staticPublishPath: ./Frontend
-    envVars:
-      RENDER_BACKEND_URL: "${RENDER_BACKEND_URL}" # set to https://sekou-backend.onrender.com
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-3.8-flash
+      - key: GEMINI_FALLBACK_MODEL
+        value: gemini-3.1-flash-lite
+      - key: DB_HOST
+        fromDatabase:
+          name: sekou-db
+          property: host
+      - key: DB_PORT
+        fromDatabase:
+          name: sekou-db
+          property: port
+      - key: DB_NAME
+        fromDatabase:
+          name: sekou-db
+          property: database
+      - key: DB_USER
+        fromDatabase:
+          name: sekou-db
+          property: user
+      - key: DB_PASS
+        fromDatabase:
+          name: sekou-db
+          property: password
+      - key: MAIL_DRIVER
+        value: brevo
+      - key: BREVO_API_KEY
+        sync: false
+      - key: BREVO_FROM_EMAIL
+        sync: false
+      - key: BREVO_FROM_NAME
+        value: Sekou

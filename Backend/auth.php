@@ -25,6 +25,13 @@ function require_post(): void {
 }
 
 function client_ip(): string {
+    $forwarded = $_SERVER['HTTP_X_FORWARDED_FOR'] ?? '';
+    if ($forwarded !== '') {
+        $first = trim(explode(',', $forwarded)[0]);
+        if (filter_var($first, FILTER_VALIDATE_IP)) {
+            return $first;
+        }
+    }
     return $_SERVER['REMOTE_ADDR'] ?? 'inconnue';
 }
 
