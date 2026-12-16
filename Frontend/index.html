@@ -196,11 +196,16 @@
 
                 <div class="docs-import-row">
                     <label class="docs-file-label">
-                        <input type="file" id="doc-file-import" accept=".txt,.md,.csv,.json,text/*" hidden>
-                        <span>Importer un fichier (.txt, .md, .csv, .json)</span>
+                        <input type="file" id="doc-file-import" multiple accept=".pdf,.txt,.md,.csv,.json,image/*,text/*" hidden>
+                        <span>Importer des PDF / fichiers</span>
                     </label>
-                    <span class="docs-hint">Ou colle directement le texte du cours / règlement ci-dessous :</span>
+                    <label class="docs-file-label">
+                        <input type="file" id="doc-folder-import" webkitdirectory directory multiple hidden>
+                        <span>Importer un dossier complet</span>
+                    </label>
+                    <span class="docs-hint">Les PDF sont lus et structurés automatiquement par Sekou.</span>
                 </div>
+                <div id="docs-import-status" class="docs-import-status" hidden></div>
 
                 <textarea id="doc-content" rows="5" placeholder="Colle ici le contenu du document à indexer dans Sekou…" required></textarea>
 
@@ -244,6 +249,10 @@
     <form id="form" class="composer">
         <!-- Zone de prévisualisation des fichiers attachés -->
         <div id="attachments-preview" class="attachments-preview" hidden></div>
+        <div id="mode-indicator" class="mode-indicator" hidden>
+            <span>🎨 Mode création d'image</span>
+            <button type="button" id="clear-mode-btn" aria-label="Quitter le mode image">×</button>
+        </div>
 
         <!-- Menu déroulant du bouton '+' (Photo fournie) -->
         <div id="attach-menu" class="chatgpt-popover attach-popover" hidden>
@@ -267,7 +276,7 @@
                     <div class="row-rich-desc">Parcourez et recherchez vos fichiers</div>
                 </div>
             </button>
-            <button type="button" class="popover-row-rich disabled" id="btn-generate-image">
+            <button type="button" class="popover-row-rich" id="btn-generate-image">
                 <div class="row-rich-icon">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
                 </div>
@@ -278,27 +287,30 @@
             </button>
         </div>
 
-        <input type="file" id="file-input" multiple accept="image/*,.pdf,.txt,.md,.csv,.json,.doc,.docx" hidden>
+        <input type="file" id="file-input" multiple hidden>
 
-        <div class="composer-bar">
+        <div id="composer-bar" class="composer-bar">
             <button type="button" id="attach" class="icon-btn attach-btn" aria-label="Ajouter un fichier" title="Ajouter des photos et fichiers" aria-haspopup="true" aria-expanded="false">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
             </button>
-            <input id="text" type="text" placeholder="Demande à Sekou…" autocomplete="off" aria-label="Ton message">
-            <button type="button" id="mic" class="icon-btn" aria-label="Dicter un message">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
-            </button>
-            <button type="submit" id="send" class="send-btn" aria-label="Envoyer" hidden>
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5.5 11.5L12 5l6.5 6.5"/></svg>
-            </button>
-            <button type="button" id="handsfree-btn" class="send-btn" aria-pressed="false" aria-label="Mode mains libres" title="Mode mains libres : le micro se rouvre après chaque réponse">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 10v4M9 6v12M13 3v18M17 8v8M21 11v2"/></svg>
-            </button>
+            <textarea id="text" rows="1" placeholder="Demande à Sekou…" autocomplete="off" aria-label="Ton message"></textarea>
+            <div class="composer-right">
+                <button type="button" id="mic" class="icon-btn" aria-label="Dicter un message">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+                </button>
+                <button type="submit" id="send" class="send-btn" aria-label="Envoyer" hidden>
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5.5 11.5L12 5l6.5 6.5"/></svg>
+                </button>
+                <button type="button" id="handsfree-btn" class="send-btn" aria-pressed="false" aria-label="Mode mains libres" title="Mode mains libres : le micro se rouvre après chaque réponse">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 10v4M9 6v12M13 3v18M17 8v8M21 11v2"/></svg>
+                </button>
+            </div>
         </div>
     </form>
 </div>
 </div>
 <script src="config.js"></script>
+<script src="visuals.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

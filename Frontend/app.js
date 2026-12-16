@@ -37,6 +37,9 @@ const attachMenu = document.getElementById("attach-menu");
 const btnUploadFile = document.getElementById("btn-upload-file");
 const fileInput = document.getElementById("file-input");
 const attachmentsPreview = document.getElementById("attachments-preview");
+const composerBar = document.getElementById("composer-bar");
+const modeIndicator = document.getElementById("mode-indicator");
+const clearModeBtn = document.getElementById("clear-mode-btn");
 
 // Éléments de la modale Base documentaire ESP (RAG)
 const openDocsBtn = document.getElementById("open-docs-btn");
@@ -48,6 +51,8 @@ const docsSearchResults = document.getElementById("docs-search-results");
 const docsReadonlyNote = document.getElementById("docs-readonly-note");
 const docsCreateForm = document.getElementById("docs-create-form");
 const docFileImport = document.getElementById("doc-file-import");
+const docFolderImport = document.getElementById("doc-folder-import");
+const docsImportStatus = document.getElementById("docs-import-status");
 const docsCountEl = document.getElementById("docs-count");
 const docsListEl = document.getElementById("docs-list");
 const docsStatsEl = document.getElementById("docs-stats");
@@ -60,6 +65,7 @@ let currentUtterance = null; // référence globale pour éviter le ramasse-miet
 let activeContextConversation = null; // conversation ciblée par le menu 3 points
 let toastTimer = null;
 let attachedFiles = [];     // liste des fichiers préparés pour l'envoi
+let imageMode = false;      // mode création d'image actif
 
 // Notification Toast
 function showToast(message) {
@@ -206,35 +212,142 @@ document.getElementById("btn-library")?.addEventListener("click", () => {
   showToast("Ajout depuis la bibliothèque bientôt disponible.");
 });
 
+function setImageMode(on) {
+  imageMode = Boolean(on);
+  if (modeIndicator) modeIndicator.hidden = !imageMode;
+  text.placeholder = imageMode ? "Décris l'image à créer…" : "Demande à Sekou…";
+}
+clearModeBtn?.addEventListener("click", () => setImageMode(false));
+
 document.getElementById("btn-generate-image")?.addEventListener("click", () => {
   closeAttachMenu();
-  showToast("Génération d'images bientôt disponible.");
+  setImageMode(true);
+  text.focus();
 });
 
-// Traitement des fichiers sélectionnés
-fileInput.addEventListener("change", async (e) => {
-  const files = Array.from(e.target.files || []);
-  if (!files.length) return;
+// Traitement des fichiers sélectionnés, collés (Ctrl+V) ou déposés
+async function normalizeImageToPngIfNeeded(file, dataUrl) {
+  const t = (file.type || "").toLowerCase();
+  if (!t.startsWith("image/") || t === "image/jpeg" || t === "image/jpg" || t === "image/png") {
+    return { type: t || "application/octet-stream", data: dataUrl };
+  }
+  // Convertit WebP / GIF / BMP / SVG en PNG via Canvas pour compatibilité PDF + Vision
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const canvas = document.createElement("canvas");
+        canvas.width = img.naturalWidth || img.width;
+        canvas.height = img.naturalHeight || img.height;
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(img, 0, 0);
+        resolve({ type: "image/png", data: canvas.toDataURL("image/png") });
+      } catch {
+        resolve({ type: t, data: dataUrl });
+      }
+    };
+    img.onerror = () => resolve({ type: t, data: dataUrl });
+    img.src = dataUrl;
+  });
+}
 
+async function attachSelectedFiles(fileList) {
+  const files = Array.from(fileList || []);
+  if (!files.length) return 0;
+
+  let added = 0;
   for (const file of files) {
+    if (attachedFiles.length >= 5) {
+      showToast("Maximum 5 fichiers par message.");
+      break;
+    }
     if (file.size > 20 * 1024 * 1024) {
       showToast(`Le fichier "${file.name}" dépasse la limite de 20 Mo.`);
       continue;
     }
-    const b64 = await readFileAsBase64(file);
+    const rawName = (file.name && file.name.trim()) ? file.name.trim()
+      : (file.type && file.type.startsWith("image/")
+        ? `capture-${new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)}.png`
+        : "fichier");
+    const rawB64 = await readFileAsBase64(file);
+    const normalized = await normalizeImageToPngIfNeeded(file, rawB64);
     attachedFiles.push({
-      name: file.name,
+      name: rawName,
       size: file.size,
-      type: file.type || "application/octet-stream",
-      data: b64,
-      previewUrl: file.type.startsWith("image/") ? URL.createObjectURL(file) : null,
+      type: normalized.type,
+      data: normalized.data,
+      previewUrl: normalized.type.startsWith("image/") ? URL.createObjectURL(file) : null,
     });
+    added++;
   }
 
-  fileInput.value = "";
   renderAttachments();
   updateRightButton();
   text.focus();
+  return added;
+}
+
+fileInput.addEventListener("change", async (e) => {
+  await attachSelectedFiles(e.target.files);
+  fileInput.value = "";
+});
+
+// Support du Ctrl+V (collage d'images, captures d'écran ou documents)
+async function handlePasteFiles(e) {
+  if (busy) return;
+  const cd = e.clipboardData;
+  if (!cd) return;
+
+  const files = [];
+  if (cd.items) {
+    for (const item of cd.items) {
+      if (item.kind === "file") {
+        const f = item.getAsFile();
+        if (f) files.push(f);
+      }
+    }
+  }
+  if (!files.length && cd.files && cd.files.length) {
+    files.push(...cd.files);
+  }
+
+  if (files.length > 0) {
+    e.preventDefault();
+    const count = await attachSelectedFiles(files);
+    if (count > 0) {
+      showToast(`${count} fichier(s) collé(s) et prêt(s) à envoyer.`);
+    }
+  }
+}
+
+text.addEventListener("paste", handlePasteFiles);
+document.addEventListener("paste", (e) => {
+  if (e.target === text) return;
+  if (docsModal && !docsModal.hidden) return;
+  const activeTag = document.activeElement?.tagName;
+  if (activeTag === "INPUT" || activeTag === "TEXTAREA") return;
+  handlePasteFiles(e);
+});
+
+// Support du glisser-déposer (Drag & Drop) sur la barre de saisie
+form.addEventListener("dragover", (e) => {
+  e.preventDefault();
+  form.classList.add("dragover");
+});
+form.addEventListener("dragleave", (e) => {
+  if (!form.contains(e.relatedTarget)) {
+    form.classList.remove("dragover");
+  }
+});
+form.addEventListener("drop", async (e) => {
+  e.preventDefault();
+  form.classList.remove("dragover");
+  if (busy) return;
+  const files = e.dataTransfer?.files;
+  if (files && files.length) {
+    const count = await attachSelectedFiles(files);
+    if (count > 0) showToast(`${count} fichier(s) ajouté(s).`);
+  }
 });
 
 function readFileAsBase64(file) {
@@ -513,16 +626,31 @@ function appendInlineFormatted(container, text) {
   }
 }
 
-// Mise en forme Markdown sécurisée sans innerHTML (# titres, ###1, listes, code, citations, gras)
-function renderFormattedText(container, content, fullMarkdown = true) {
-  container.textContent = "";
-  if (!fullMarkdown) {
-    appendInlineFormatted(container, content);
-    return;
+function handleEditGeneratedImage(imgObj) {
+  if (busy) return;
+  setImageMode(true);
+  if (imgObj && imgObj.data && imgObj.mime) {
+    const ext = imgObj.mime === "image/jpeg" ? "jpg" : (imgObj.mime === "image/svg+xml" ? "svg" : "png");
+    const dataUri = `data:${imgObj.mime};base64,${imgObj.data}`;
+    if (imgObj.mime !== "image/svg+xml") {
+      attachedFiles = [{
+        name: imgObj.name || `image.${ext}`,
+        size: imgObj.data.length,
+        type: imgObj.mime,
+        data: dataUri,
+        previewUrl: dataUri,
+      }];
+      renderAttachments();
+    }
   }
+  text.value = imgObj?.prompt ? `Modifie cette image (${imgObj.prompt}) : ` : "Modifie cette image : ";
+  adjustComposerHeight();
+  updateRightButton();
+  text.focus();
+}
 
-  container.classList.add("msg-formatted");
-  const lines = String(content || "").replace(/\r\n?/g, "\n").split("\n");
+function renderMarkdownSegment(container, segment) {
+  const lines = String(segment || "").replace(/\r\n?/g, "\n").split("\n");
   let i = 0;
 
   while (i < lines.length) {
@@ -641,10 +769,259 @@ function renderFormattedText(container, content, fullMarkdown = true) {
   }
 }
 
-function add(role, content, extra = "", files = []) {
+// Mise en forme Markdown + widgets interactifs ([[SEKOU_CHART]], [[SEKOU_GRAPH]], [[SEKOU_RENDERED_IMAGE]])
+function renderFormattedText(container, content, fullMarkdown = true) {
+  container.textContent = "";
+  if (!fullMarkdown) {
+    appendInlineFormatted(container, content);
+    return;
+  }
+
+  container.classList.add("msg-formatted");
+  const raw = String(content || "");
+  const widgetRegex = /\[\[SEKOU_CHART\]\]([\s\S]*?)\[\[\/SEKOU_CHART\]\]|\[\[SEKOU_GRAPH\]\]([\s\S]*?)\[\[\/SEKOU_GRAPH\]\]|\[\[SEKOU_RENDERED_IMAGE:([^|\]]+)\|([^|\]]*)\|([^\]]+)\]\]/g;
+  let lastIndex = 0;
+  let match;
+
+  while ((match = widgetRegex.exec(raw)) !== null) {
+    if (match.index > lastIndex) {
+      const before = raw.slice(lastIndex, match.index).trim();
+      if (before) renderMarkdownSegment(container, before);
+    }
+
+    if (match[1] !== undefined && window.SekouVisuals) {
+      try {
+        const spec = JSON.parse(match[1].trim());
+        container.appendChild(window.SekouVisuals.createChartCard(spec));
+      } catch {
+        renderMarkdownSegment(container, match[1]);
+      }
+    } else if (match[2] !== undefined && window.SekouVisuals) {
+      try {
+        const spec = JSON.parse(match[2].trim());
+        container.appendChild(window.SekouVisuals.createMathGraphCard(spec));
+      } catch {
+        renderMarkdownSegment(container, match[2]);
+      }
+    } else if (match[3] !== undefined && window.SekouVisuals) {
+      container.appendChild(window.SekouVisuals.createImageCard({
+        mime: match[3],
+        prompt: match[4],
+        data: match[5],
+        name: "image_sekou.png",
+      }, handleEditGeneratedImage));
+    }
+    lastIndex = widgetRegex.lastIndex;
+  }
+
+  if (lastIndex < raw.length) {
+    const rest = raw.slice(lastIndex).trim();
+    if (rest) renderMarkdownSegment(container, rest);
+  }
+}
+
+// icônes SVG pour les actions sous les bulles (Copier, Partager, Modifier)
+const ICON_COPY = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
+const ICON_CHECK = '<svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>';
+const ICON_SHARE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>';
+const ICON_EDIT = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/></svg>';
+
+function setBusy(state) {
+  busy = Boolean(state);
+  if (sendBtn) sendBtn.disabled = busy;
+  if (attachBtn) attachBtn.disabled = busy;
+  if (mic && SR) mic.disabled = busy;
+  if (busy) closeAttachMenu();
+  updateRightButton();
+}
+
+function getEditableMessageText(raw) {
+  return String(raw || "").replace(/^📎 \[[^\]]+\]\n?/, "").trim();
+}
+
+function attachMessageActions(msgEl, role, rawText) {
+  const existing = msgEl.querySelector(":scope > .msg-actions");
+  if (existing) existing.remove();
+  const cleanText = String(rawText || "").trim();
+  if (!cleanText) return;
+
+  msgEl.dataset.rawText = cleanText;
+  const bar = document.createElement("div");
+  bar.className = "msg-actions";
+
+  // 1. Copier
+  const copyBtn = document.createElement("button");
+  copyBtn.type = "button";
+  copyBtn.className = "msg-act-btn";
+  copyBtn.title = "Copier";
+  copyBtn.setAttribute("aria-label", "Copier le message");
+  copyBtn.innerHTML = ICON_COPY;
+  copyBtn.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(msgEl.dataset.rawText || cleanText);
+      copyBtn.innerHTML = ICON_CHECK;
+      copyBtn.classList.add("copied");
+      showToast("Message copié dans le presse-papier !");
+      setTimeout(() => {
+        copyBtn.innerHTML = ICON_COPY;
+        copyBtn.classList.remove("copied");
+      }, 1500);
+    } catch {
+      showToast("Impossible de copier le texte.");
+    }
+  });
+  bar.appendChild(copyBtn);
+
+  // 2. Partager
+  const shareBtn = document.createElement("button");
+  shareBtn.type = "button";
+  shareBtn.className = "msg-act-btn";
+  shareBtn.title = "Partager";
+  shareBtn.setAttribute("aria-label", "Partager le message");
+  shareBtn.innerHTML = ICON_SHARE;
+  shareBtn.addEventListener("click", async () => {
+    const shareText = msgEl.dataset.rawText || cleanText;
+    const shareUrl = `${location.origin}${location.pathname}#chat=${conversationId}`;
+    if (navigator.share) {
+      try {
+        await navigator.share({ title: "Sekou · ESP Dakar", text: shareText, url: shareUrl });
+        return;
+      } catch (err) {
+        if (err && err.name === "AbortError") return;
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(`${shareText}\n\n— Sekou (${shareUrl})`);
+      showToast("Message et lien de discussion copiés pour partage !");
+    } catch {
+      showToast("Impossible de partager ce message.");
+    }
+  });
+  bar.appendChild(shareBtn);
+
+  // 3. Modifier (pour les messages utilisateur)
+  if (role === "me") {
+    const editBtn = document.createElement("button");
+    editBtn.type = "button";
+    editBtn.className = "msg-act-btn";
+    editBtn.title = "Modifier";
+    editBtn.setAttribute("aria-label", "Modifier le message");
+    editBtn.innerHTML = ICON_EDIT;
+    editBtn.addEventListener("click", () => startEditMessage(msgEl));
+    bar.appendChild(editBtn);
+  }
+
+  msgEl.appendChild(bar);
+}
+
+function startEditMessage(msgEl) {
+  if (busy) {
+    showToast("Patiente la fin de la réponse en cours.");
+    return;
+  }
+  const bubble = msgEl.querySelector(":scope > .msg-bubble");
+  const actionsBar = msgEl.querySelector(":scope > .msg-actions");
+  if (!bubble || msgEl.querySelector(":scope > .msg-edit-box")) return;
+
+  const originalPrompt = getEditableMessageText(msgEl.dataset.rawText || "");
+  bubble.hidden = true;
+  if (actionsBar) actionsBar.hidden = true;
+
+  const editBox = document.createElement("div");
+  editBox.className = "msg-edit-box";
+
+  const textarea = document.createElement("textarea");
+  textarea.className = "msg-edit-textarea";
+  textarea.value = originalPrompt;
+
+  const btnRow = document.createElement("div");
+  btnRow.className = "msg-edit-actions";
+
+  const cancelBtn = document.createElement("button");
+  cancelBtn.type = "button";
+  cancelBtn.className = "btn-mini";
+  cancelBtn.textContent = "Annuler";
+
+  const saveBtn = document.createElement("button");
+  saveBtn.type = "button";
+  saveBtn.className = "btn-primary-mini";
+  saveBtn.textContent = "Envoyer";
+
+  const cancelEdit = () => {
+    editBox.remove();
+    bubble.hidden = false;
+    if (actionsBar) actionsBar.hidden = false;
+  };
+
+  const commitEdit = async () => {
+    if (busy) return;
+    const newText = textarea.value.trim();
+    if (!newText) {
+      showToast("Le message ne peut pas être vide.");
+      return;
+    }
+    if (newText === originalPrompt) {
+      cancelEdit();
+      return;
+    }
+
+    saveBtn.disabled = true;
+    cancelBtn.disabled = true;
+    const msgId = Number(msgEl.dataset.messageId || 0);
+    if (msgId > 0) {
+      try {
+        const r = await postJson("/conversations.php?action=truncate_from", {
+          conversation_id: conversationId,
+          from_message_id: msgId,
+        });
+        if (!r.ok) throw new Error((await r.json()).error || "Erreur serveur.");
+      } catch (err) {
+        showToast("Impossible de modifier ce message : " + err.message);
+        saveBtn.disabled = false;
+        cancelBtn.disabled = false;
+        return;
+      }
+    }
+
+    while (msgEl.nextElementSibling) {
+      msgEl.nextElementSibling.remove();
+    }
+    msgEl.remove();
+    send(newText);
+  };
+
+  cancelBtn.addEventListener("click", cancelEdit);
+  saveBtn.addEventListener("click", commitEdit);
+  textarea.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      commitEdit();
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      cancelEdit();
+    }
+  });
+
+  btnRow.appendChild(cancelBtn);
+  btnRow.appendChild(saveBtn);
+  editBox.appendChild(textarea);
+  editBox.appendChild(btnRow);
+  msgEl.insertBefore(editBox, actionsBar || null);
+  textarea.focus();
+  textarea.setSelectionRange(textarea.value.length, textarea.value.length);
+}
+
+function add(role, content, extra = "", files = [], messageId = null) {
   if (welcomeEl.isConnected) welcomeEl.remove();
   const d = document.createElement("div");
-  d.className = "msg " + role + " " + extra;
+  d.className = "msg " + role + (extra ? " " + extra : "");
+  if (messageId) d.dataset.messageId = String(messageId);
+
+  const targetContainer = role === "me" ? document.createElement("div") : d;
+  if (role === "me") {
+    targetContainer.className = "msg-bubble";
+    d.appendChild(targetContainer);
+  }
 
   // Prévisualisation des fichiers joints dans la bulle utilisateur
   if (files && files.length > 0) {
@@ -664,14 +1041,18 @@ function add(role, content, extra = "", files = []) {
         filesContainer.appendChild(badge);
       }
     });
-    d.appendChild(filesContainer);
+    targetContainer.appendChild(filesContainer);
   }
 
   if (content) {
     const textSpan = document.createElement("div");
     textSpan.className = "msg-text";
     renderFormattedText(textSpan, content, role === "bot");
-    d.appendChild(textSpan);
+    targetContainer.appendChild(textSpan);
+  }
+
+  if (!extra.includes("wait") && content) {
+    attachMessageActions(d, role, content);
   }
 
   chat.appendChild(d);
@@ -684,9 +1065,12 @@ function showWelcome() {
   chat.appendChild(welcomeEl);
 }
 
-// Nettoyage du texte avant lecture vocale (supprime *, virgules, parenthèses, markdown, liens, emojis)
+// Nettoyage du texte avant lecture vocale (supprime blocs visuels, *, virgules, parenthèses, markdown, liens, emojis)
 function cleanTextForSpeech(t) {
   return String(t || "")
+    .replace(/\[\[SEKOU_CHART\]\][\s\S]*?\[\[\/SEKOU_CHART\]\]/g, " ")
+    .replace(/\[\[SEKOU_GRAPH\]\][\s\S]*?\[\[\/SEKOU_GRAPH\]\]/g, " ")
+    .replace(/\[\[SEKOU_RENDERED_IMAGE:[^\]]+\]\]/g, " ")
     .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
     .replace(/https?:\/\/\S+/gi, "")
     .replace(/[*#`_~>|•◦▪—–"«»()\[\]{}\/\\]/g, " ")
@@ -732,7 +1116,7 @@ async function loadHistory() {
       return;
     }
     const data = await r.json();
-    (data.messages || []).forEach((m) => add(m.role === "user" ? "me" : "bot", m.content));
+    (data.messages || []).forEach((m) => add(m.role === "user" ? "me" : "bot", m.content, "", [], m.id || null));
   } catch {
     // chat vide si backend indisponible
   }
@@ -829,7 +1213,7 @@ function newChat() {
   if (!user) return;
   if ("speechSynthesis" in window) speechSynthesis.cancel();
   setConversation(crypto.randomUUID());
-  busy = false;
+  setBusy(false);
   showWelcome();
   if (!isDesktop()) closeSidebar();
   refreshList();
@@ -869,8 +1253,53 @@ async function init() {
 }
 init();
 
-// Animation d'attente dynamique (style Claude / Gemini)
-function startThinkingAnimation(files = []) {
+function isImageCreationPrompt(message, forceImageMode) {
+  if (forceImageMode) return true;
+  const m = String(message || "").trim();
+  if (!m || /\bpdf\b/i.test(m)) return false;
+  return /\b(g[eé]n[eè]re|cr[eé]e|cr[eé]er|dessine|fais(?:-moi)?|modifie)\b[\s\S]{0,40}\b(image|photo|illustration|dessin|logo|affiche|paysage|portrait)\b/i.test(m)
+    || /^(une\s+)?(image|photo|illustration)\b/i.test(m);
+}
+
+// Animation d'attente dynamique (grille pointillée % pour images, ou style Claude/Gemini pour texte/graphes)
+function startThinkingAnimation(files = [], message = "", forceImageMode = false) {
+  if (isImageCreationPrompt(message, forceImageMode)) {
+    const bubble = add("bot", "", "wait");
+    const wrap = document.createElement("div");
+    wrap.className = "img-creating-wrap";
+    const lbl = document.createElement("div");
+    lbl.className = "img-creating-label";
+    lbl.textContent = "Création de l’image";
+    const box = document.createElement("div");
+    box.className = "img-creating-box";
+    const pct = document.createElement("div");
+    pct.className = "img-creating-pct";
+    pct.textContent = "4 %";
+    box.appendChild(pct);
+    wrap.append(lbl, box);
+    bubble.appendChild(wrap);
+    scrollToBottom();
+
+    let val = 4;
+    const timer = setInterval(() => {
+      if (!bubble.isConnected) {
+        clearInterval(timer);
+        return;
+      }
+      if (val < 94) {
+        val = Math.min(94, val + (val < 40 ? 7 : val < 75 ? 4 : 2));
+        pct.textContent = `${val} %`;
+      }
+    }, 320);
+
+    return {
+      bubble,
+      stop() {
+        clearInterval(timer);
+      },
+    };
+  }
+
   const hasFiles = files.length > 0;
   const allImages = hasFiles && files.every((f) => f.type && f.type.startsWith("image/"));
 
@@ -943,29 +1372,37 @@ function startThinkingAnimation(files = []) {
   };
 }
 
-// Envoi d'un message avec pièces jointes
+// Envoi d'un message avec pièces jointes (verrouillé tant qu'une réponse est en cours)
 async function send(message = "") {
+  if (busy) return;
   const currentFiles = [...attachedFiles];
+  const wasImageMode = imageMode;
   if (!message.trim() && currentFiles.length === 0) return;
   if (!conversationId) return;
   if ("speechSynthesis" in window) speechSynthesis.cancel();
+  if (listening && rec) {
+    try { rec.stop(); } catch {}
+  }
 
   // Réinitialiser la zone des fichiers attachés
   attachedFiles = [];
+  setImageMode(false);
   renderAttachments();
   text.value = "";
-  updateRightButton();
+  adjustComposerHeight();
 
   const id = conversationId;
-  busy = true;
+  setBusy(true);
+  const userVisibleText = message.trim() ? message : (currentFiles.length ? "Analyse du document" : "");
   const meBubble = add("me", message, "", currentFiles);
-  const thinking = startThinkingAnimation(currentFiles);
+  const thinking = startThinkingAnimation(currentFiles, message, wasImageMode);
   const wait = thinking.bubble;
 
   try {
     const r = await postJson("/chat.php", {
       conversation_id: id,
       message,
+      mode: wasImageMode ? "image" : "chat",
       files: currentFiles.map(f => ({ name: f.name, type: f.type, data: f.data }))
     });
     const data = await r.json();
@@ -973,13 +1410,29 @@ async function send(message = "") {
     thinking.stop();
     if (id !== conversationId) return;
 
-    busy = false;
+    setBusy(false);
+    if (data.user_message_id) meBubble.dataset.messageId = String(data.user_message_id);
+    if (!meBubble.querySelector(":scope > .msg-actions") && userVisibleText) {
+      attachMessageActions(meBubble, "me", userVisibleText);
+    }
+
     wait.className = "msg bot";
+    if (data.assistant_message_id) wait.dataset.messageId = String(data.assistant_message_id);
     wait.textContent = "";
     const replySpan = document.createElement("div");
     replySpan.className = "msg-text";
     renderFormattedText(replySpan, data.reply, true);
     wait.appendChild(replySpan);
+
+    if (Array.isArray(data.generated_images) && data.generated_images.length > 0 && window.SekouVisuals) {
+      data.generated_images.forEach((imgObj) => {
+        wait.appendChild(window.SekouVisuals.createImageCard(imgObj, handleEditGeneratedImage));
+      });
+    }
+
+    if (Array.isArray(data.generated_files) && data.generated_files.length > 0) {
+      renderGeneratedFiles(wait, data.generated_files);
+    }
 
     if ((Array.isArray(data.sources) && data.sources.length > 0) || data.meta?.cached) {
       const srcBox = document.createElement("div");
@@ -1004,12 +1457,14 @@ async function send(message = "") {
       wait.appendChild(srcBox);
     }
 
+    attachMessageActions(wait, "bot", data.reply);
     scrollToBottom();
     refreshList();
     speak(data.reply, () => { if (handsFree) startListening(); });
   } catch (e) {
     thinking.stop();
-    busy = false;
+    if (id !== conversationId) return;
+    setBusy(false);
     wait.className = "msg bot";
     wait.textContent = "Erreur : " + e.message + " ";
     const retry = document.createElement("button");
@@ -1017,6 +1472,7 @@ async function send(message = "") {
     retry.className = "retry-btn";
     retry.textContent = "Réessayer";
     retry.addEventListener("click", () => {
+      if (busy) return;
       meBubble.remove();
       wait.remove();
       attachedFiles = currentFiles;
@@ -1028,29 +1484,110 @@ async function send(message = "") {
   }
 }
 
+function renderGeneratedFiles(container, genFiles) {
+  const wrap = document.createElement("div");
+  wrap.className = "generated-files";
+
+  genFiles.forEach((gf) => {
+    const byteChars = atob(gf.data || "");
+    const byteNums = new Uint8Array(byteChars.length);
+    for (let i = 0; i < byteChars.length; i++) {
+      byteNums[i] = byteChars.charCodeAt(i);
+    }
+    const blob = new Blob([byteNums], { type: gf.mime || "application/octet-stream" });
+    const url = URL.createObjectURL(blob);
+
+    const ext = (gf.name.split(".").pop() || "FILE").toUpperCase();
+    const sizeKb = Math.max(1, Math.round((gf.size || byteNums.length) / 1024));
+
+    const card = document.createElement("div");
+    card.className = "generated-file-card";
+
+    const info = document.createElement("div");
+    info.className = "generated-file-info";
+
+    const badge = document.createElement("div");
+    badge.className = "generated-file-icon";
+    badge.textContent = ext.slice(0, 4);
+
+    const meta = document.createElement("div");
+    meta.className = "generated-file-meta";
+    const nameEl = document.createElement("div");
+    nameEl.className = "generated-file-name";
+    nameEl.textContent = gf.name;
+    const sizeEl = document.createElement("div");
+    sizeEl.className = "generated-file-size";
+    sizeEl.textContent = `${ext} · ${sizeKb} Ko`;
+    meta.appendChild(nameEl);
+    meta.appendChild(sizeEl);
+
+    info.appendChild(badge);
+    info.appendChild(meta);
+
+    const dl = document.createElement("a");
+    dl.className = "generated-file-dl";
+    dl.href = url;
+    dl.download = gf.name;
+    dl.textContent = "Télécharger";
+
+    card.appendChild(info);
+    card.appendChild(dl);
+    wrap.appendChild(card);
+  });
+
+  container.appendChild(wrap);
+}
+
+function adjustComposerHeight() {
+  if (!text || !composerBar) return;
+  const val = text.value || "";
+  if (val === "") {
+    composerBar.classList.remove("multiline");
+    text.style.height = "auto";
+    return;
+  }
+  text.style.height = "auto";
+  const hasNewline = val.includes("\n");
+  const isAlreadyMulti = composerBar.classList.contains("multiline");
+  if (hasNewline || text.scrollHeight > 46 || (isAlreadyMulti && val.length > 35)) {
+    composerBar.classList.add("multiline");
+    text.style.height = "auto";
+  } else {
+    composerBar.classList.remove("multiline");
+  }
+  text.style.height = Math.min(180, text.scrollHeight) + "px";
+}
+
 function updateRightButton() {
   const hasText = text.value.trim() !== "";
   const hasFiles = attachedFiles.length > 0;
   const canSend = hasText || hasFiles;
-  sendBtn.hidden = !canSend;
-  handsFreeBtn.hidden = canSend;
+  sendBtn.hidden = !canSend && !busy;
+  handsFreeBtn.hidden = canSend || busy;
+  sendBtn.disabled = busy || !canSend;
 }
-text.addEventListener("input", updateRightButton);
+text.addEventListener("input", () => {
+  adjustComposerHeight();
+  updateRightButton();
+});
+adjustComposerHeight();
 updateRightButton();
 
 form.addEventListener("submit", (e) => {
   e.preventDefault();
+  if (busy) return;
   const m = text.value;
   if (!m.trim() && attachedFiles.length === 0) return;
   text.value = "";
+  adjustComposerHeight();
   updateRightButton();
   send(m);
 });
 
-text.addEventListener("keydown", (e) => { 
-  if (e.key === "Enter" && !e.isComposing) {
+text.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
     e.preventDefault();
-    form.requestSubmit();
+    if (!busy) form.requestSubmit();
   }
 });
 
@@ -1195,6 +1732,15 @@ async function loadDocs() {
       title.textContent = doc.title;
       head.appendChild(title);
 
+      const actionsWrap = document.createElement("div");
+      actionsWrap.className = "doc-card-actions";
+
+      const viewBtn = document.createElement("button");
+      viewBtn.type = "button";
+      viewBtn.className = "doc-view-btn";
+      viewBtn.textContent = "Voir";
+      actionsWrap.appendChild(viewBtn);
+
       if (canManage) {
         const delBtn = document.createElement("button");
         delBtn.type = "button";
@@ -1211,8 +1757,9 @@ async function loadDocs() {
             showToast("Erreur : " + err.message);
           }
         });
-        head.appendChild(delBtn);
+        actionsWrap.appendChild(delBtn);
       }
+      head.appendChild(actionsWrap);
 
       const meta = document.createElement("div");
       meta.className = "doc-card-meta";
@@ -1232,9 +1779,39 @@ async function loadDocs() {
       excerpt.className = "doc-card-excerpt";
       excerpt.textContent = doc.excerpt + (doc.excerpt && doc.excerpt.length >= 180 ? "…" : "");
 
+      const fullBox = document.createElement("div");
+      fullBox.className = "doc-full-content";
+      fullBox.hidden = true;
+
+      viewBtn.addEventListener("click", async () => {
+        if (!fullBox.hidden) {
+          fullBox.hidden = true;
+          viewBtn.textContent = "Voir";
+          return;
+        }
+        if (fullBox.dataset.loaded !== "1") {
+          viewBtn.disabled = true;
+          try {
+            const vr = await api(`/docs.php?action=view&id=${doc.id}`);
+            const vdata = await vr.json();
+            if (!vr.ok) throw new Error(vdata.error || "Erreur.");
+            fullBox.textContent = vdata.document?.raw_content || "";
+            fullBox.dataset.loaded = "1";
+          } catch (err) {
+            showToast("Impossible de charger le document : " + err.message);
+            viewBtn.disabled = false;
+            return;
+          }
+          viewBtn.disabled = false;
+        }
+        fullBox.hidden = false;
+        viewBtn.textContent = "Masquer";
+      });
+
       card.appendChild(head);
       card.appendChild(meta);
       card.appendChild(excerpt);
+      card.appendChild(fullBox);
       docsListEl.appendChild(card);
     });
   } catch {
@@ -1281,24 +1858,109 @@ docsSearchForm?.addEventListener("submit", async (e) => {
   }
 });
 
-docFileImport?.addEventListener("change", async (e) => {
-  const file = e.target.files?.[0];
-  if (!file) return;
-  try {
-    const contentText = await file.text();
-    const titleInput = document.getElementById("doc-title");
-    const contentInput = document.getElementById("doc-content");
-    if (titleInput && !titleInput.value.trim()) {
-      titleInput.value = file.name.replace(/\.[^.]+$/, "");
-    }
-    if (contentInput) {
-      contentInput.value = contentText.slice(0, 250000);
-    }
-    showToast(`Fichier "${file.name}" chargé dans le formulaire.`);
-  } catch {
-    showToast("Impossible de lire ce fichier texte.");
+function isSupportedKnowledgeFile(file) {
+  const name = (file.name || "").toLowerCase();
+  if (!name || name.startsWith(".")) return false;
+  return /\.(pdf|txt|md|csv|json|png|jpe?g|webp)$/i.test(name);
+}
+
+async function importKnowledgeFiles(fileList) {
+  const files = Array.from(fileList || []).filter(isSupportedKnowledgeFile);
+  if (!files.length) {
+    showToast("Aucun fichier compatible trouvé (.pdf, .txt, .md, .csv, .json, images).");
+    return;
   }
+
+  const catEl = document.getElementById("doc-category");
+  const scopeEl = document.getElementById("doc-scope");
+  const srcEl = document.getElementById("doc-source");
+  const titleEl = document.getElementById("doc-title");
+  const submitBtn = document.getElementById("doc-submit-btn");
+
+  const [department, level] = (scopeEl?.value || "Genie Informatique|2A").split("|");
+  const category = catEl?.value || "cours";
+  const sourceBase = (srcEl?.value || "").trim();
+
+  if (submitBtn) submitBtn.disabled = true;
+  if (docsImportStatus) docsImportStatus.hidden = false;
+
+  let okCount = 0;
+  let errCount = 0;
+  const total = files.length;
+
+  for (let i = 0; i < total; i++) {
+    const file = files[i];
+    const cleanTitle = (total === 1 && titleEl?.value.trim())
+      ? titleEl.value.trim()
+      : file.name.replace(/\.[^.]+$/, "");
+
+    if (file.size > 18 * 1024 * 1024) {
+      errCount++;
+      showToast(`"${file.name}" ignoré (dépasse 18 Mo).`);
+      continue;
+    }
+
+    const isText = /\.(txt|md|csv|json)$/i.test(file.name);
+    if (docsImportStatus) {
+      docsImportStatus.textContent = isText
+        ? `Indexation ${i + 1}/${total} : ${file.name}…`
+        : `Extraction & indexation ${i + 1}/${total} : ${file.name} (lecture PDF/image par Sekou)…`;
+    }
+
+    try {
+      let r;
+      if (isText) {
+        const textContent = (await file.text()).slice(0, 250000);
+        r = await postJson("/docs.php?action=create", {
+          title: cleanTitle,
+          category,
+          department,
+          level,
+          source_info: sourceBase || file.webkitRelativePath || file.name,
+          content: textContent,
+        });
+      } else {
+        const b64 = await readFileAsBase64(file);
+        r = await postJson("/docs.php?action=import_file", {
+          title: cleanTitle,
+          category,
+          department,
+          level,
+          source_info: sourceBase || file.webkitRelativePath || file.name,
+          file: {
+            name: file.name,
+            type: file.type || (file.name.toLowerCase().endsWith(".pdf") ? "application/pdf" : "application/octet-stream"),
+            data: b64,
+          },
+        });
+      }
+      const resData = await r.json();
+      if (!r.ok) throw new Error(resData.error || "Erreur.");
+      okCount++;
+    } catch (err) {
+      errCount++;
+      showToast(`${file.name} : ${err.message}`);
+    }
+  }
+
+  if (submitBtn) submitBtn.disabled = false;
+  if (docsImportStatus) {
+    docsImportStatus.textContent = `Import terminé : ${okCount} document(s) indexé(s)` + (errCount ? `, ${errCount} erreur(s).` : " !");
+  }
+  if (okCount > 0) {
+    if (total === 1 && titleEl) titleEl.value = "";
+    loadDocs();
+  }
+}
+
+docFileImport?.addEventListener("change", async (e) => {
+  await importKnowledgeFiles(e.target.files);
   docFileImport.value = "";
+});
+
+docFolderImport?.addEventListener("change", async (e) => {
+  await importKnowledgeFiles(e.target.files);
+  docFolderImport.value = "";
 });
 
 docsCreateForm?.addEventListener("submit", async (e) => {

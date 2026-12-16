@@ -1,10 +1,29 @@
 <?php
 require __DIR__ . '/bootstrap.php';
 require __DIR__ . '/rag.php';
+require __DIR__ . '/ai_core.php';
 
 $allowedCategories = ['reglement', 'cours', 'emploi_du_temps', 'examens', 'vie_esp', 'autre'];
 $allowedDepartments = ['Genie Informatique', 'ESP'];
 $allowedLevels = ['2A', 'Tous'];
+
+function normalize_doc_meta(array $input, array $allowedCategories, array $allowedDepartments, array $allowedLevels): array {
+    $category   = trim((string) ($input['category'] ?? 'cours'));
+    $department = trim((string) ($input['department'] ?? 'Genie Informatique'));
+    $level      = trim((string) ($input['level'] ?? '2A'));
+    $sourceInfo = trim((string) ($input['source_info'] ?? ''));
+
+    if (!in_array($category, $allowedCategories, true)) {
+        $category = 'autre';
+    }
+    if (!in_array($department, $allowedDepartments, true)) {
+        $department = 'Genie Informatique';
+    }
+    if (!in_array($level, $allowedLevels, true)) {
+        $level = '2A';
+    }
+    return [$category, $department, $level, $sourceInfo];
+}
 
 if ($_SERVER['REQUEST_METHOD'] === 'GET') {
     $uid = require_user();
@@ -27,6 +46,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
             5
         );
         echo json_encode(['matches' => $matches], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+
+    if ($action === 'view') {
+        $docId = (int) ($_GET['id'] ?? 0);
+        if ($docId <= 0) {
+            fail(400, 'Identifiant de document invalide.');
+        }
+        $st = db()->prepare(
+            'SELECT id, title, category, department, level, source_info, raw_content, CAST(updated_at AS timestamp(0)) AS updated_at
+             FROM knowledge_documents WHERE id = ? AND is_active = TRUE'
+        );
+        $st->execute([$docId]);
+        $doc = $st->fetch(PDO::FETCH_ASSOC);
+        if (!$doc) {
+            fail(404, 'Document introuvable.');
+        }
+        echo json_encode(['document' => $doc], JSON_UNESCAPED_UNICODE);
         exit;
     }
 
@@ -84,12 +121,14 @@ $input   = json_decode(file_get_contents('php://input'), true) ?: [];
 $action  = $_GET['action'] ?? ($input['action'] ?? '');
 
 if ($action === 'create') {
-    $title      = trim((string) ($input['title'] ?? ''));
-    $category   = trim((string) ($input['category'] ?? 'cours'));
-    $department = trim((string) ($input['department'] ?? 'Genie Informatique'));
-    $level      = trim((string) ($input['level'] ?? '2A'));
-    $sourceInfo = trim((string) ($input['source_info'] ?? ''));
-    $content    = trim((string) ($input['content'] ?? ''));
+    $title   = trim((string) ($input['title'] ?? ''));
+    $content = trim((string) ($input['content'] ?? ''));
+    [$category, $department, $level, $sourceInfo] = normalize_doc_meta(
+        $input,
+        $allowedCategories,
+        $allowedDepartments,
+        $allowedLevels
+    );
 
     if ($title === '' || $content === '') {
         fail(400, 'Le titre et le contenu sont obligatoires.');
@@ -97,21 +136,77 @@ if ($action === 'create') {
     if (mb_strlen($content) > 250000) {
         fail(413, 'Document texte trop volumineux (max 250 000 caractères).');
     }
-    if (!in_array($category, $allowedCategories, true)) {
-        $category = 'autre';
-    }
-    if (!in_array($department, $allowedDepartments, true)) {
-        $department = 'Genie Informatique';
-    }
-    if (!in_array($level, $allowedLevels, true)) {
-        $level = '2A';
-    }
 
     $created = rag_save_document($title, $category, $department, $level, $sourceInfo, $content, (int) $manager['id']);
     echo json_encode([
         'ok'          => true,
         'id'          => $created['id'],
         'chunk_count' => $created['chunk_count'],
+    ], JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
+if ($action === 'import_file') {
+    $file = $input['file'] ?? null;
+    if (!is_array($file)) {
+        fail(400, 'Fichier manquant.');
+    }
+
+    $fileName = trim((string) ($file['name'] ?? 'Document'));
+    $mime     = strtolower(trim((string) ($file['type'] ?? '')));
+    $data     = (string) ($file['data'] ?? '');
+    $title    = trim((string) ($input['title'] ?? ''));
+    if ($title === '') {
+        $title = preg_replace('/\.[^.]+$/', '', $fileName) ?: $fileName;
+    }
+
+    [$category, $department, $level, $sourceInfo] = normalize_doc_meta(
+        $input,
+        $allowedCategories,
+        $allowedDepartments,
+        $allowedLevels
+    );
+    if ($sourceInfo === '') {
+        $sourceInfo = $fileName;
+    }
+
+    $ext = strtolower(pathinfo($fileName, PATHINFO_EXTENSION));
+    $isPdfOrImage = $mime === 'application/pdf'
+        || $ext === 'pdf'
+        || strpos($mime, 'image/') === 0
+        || in_array($ext, ['png', 'jpg', 'jpeg', 'webp'], true);
+
+    if ($isPdfOrImage) {
+        $effectiveMime = $mime;
+        if ($ext === 'pdf' || $effectiveMime === '' || $effectiveMime === 'application/octet-stream') {
+            $effectiveMime = $ext === 'pdf' ? 'application/pdf' : ('image/' . ($ext === 'jpg' ? 'jpeg' : $ext));
+        }
+        $content = sekou_extract_document_text($effectiveMime, $data, $fileName, $config);
+    } else {
+        $content = trim((string) ($input['content'] ?? ''));
+        if ($content === '' && $data !== '') {
+            if (strpos($data, ',') !== false) {
+                $data = explode(',', $data, 2)[1];
+            }
+            $decoded = base64_decode($data, true);
+            $content = $decoded !== false ? trim($decoded) : '';
+        }
+    }
+
+    if ($content === '') {
+        fail(400, "Le fichier {$fileName} ne contient aucun texte exploitable.");
+    }
+    if (mb_strlen($content) > 250000) {
+        $content = mb_substr($content, 0, 250000);
+    }
+
+    $created = rag_save_document($title, $category, $department, $level, $sourceInfo, $content, (int) $manager['id']);
+    echo json_encode([
+        'ok'              => true,
+        'id'              => $created['id'],
+        'title'           => $title,
+        'chunk_count'     => $created['chunk_count'],
+        'extracted_chars' => mb_strlen($content),
     ], JSON_UNESCAPED_UNICODE);
     exit;
 }

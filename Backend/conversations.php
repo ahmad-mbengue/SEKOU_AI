@@ -30,6 +30,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         exit;
     }
 
+    if ($action === 'truncate_from') {
+        $fromId = (int) ($input['from_message_id'] ?? 0);
+        if ($fromId <= 0) {
+            fail(400, 'Identifiant de message invalide.');
+        }
+        if (check_access($convId, $uid)) {
+            $st = db()->prepare('DELETE FROM messages WHERE conversation_id = ? AND id >= ?');
+            $st->execute([$convId, $fromId]);
+        }
+        echo json_encode(['ok' => true], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+
     fail(400, 'Action non reconnue.');
 }
 

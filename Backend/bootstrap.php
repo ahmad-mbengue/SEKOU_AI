@@ -129,7 +129,7 @@ function check_access(string $convId, int $userId): bool {
 function load_messages(string $conversationId, int $limit = 20): array {
     $safeLimit = max(1, min(100, $limit));
     $st = db()->prepare(
-        'SELECT role, content FROM (
+        'SELECT id, role, content FROM (
             SELECT id, role, content FROM messages
             WHERE conversation_id = ? ORDER BY id DESC LIMIT ?
         ) t ORDER BY id ASC'

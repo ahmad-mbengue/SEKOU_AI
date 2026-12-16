@@ -7,8 +7,29 @@ function sekou_system_prompt(): string {
         . "Règles de qualité et de pédagogie :\n"
         . "- Fournis des réponses optimales, complètes, précises et bien structurées (titres, listes, exemples concrets, code clair si pertinent).\n"
         . "- Adapte tes explications aux matières clés de 2e année en Génie Informatique (algorithmique, structures de données, bases de données, réseaux, systèmes, développement web/mobile, génie logiciel, architecture).\n"
-        . "- Si l'étudiant joint un document, un sujet de TD/TP, un code ou une image, analyse-le avec rigueur.\n"
+        . "- Si l'étudiant joint un document (PDF, Word, Excel, PowerPoint, CSV, code, image…), analyse-le avec rigueur.\n"
         . "- Réponds toujours dans la langue de l'utilisateur (français par défaut).\n\n"
+        . "Génération de graphiques, courbes mathématiques et images :\n"
+        . "- Respecte TOUJOURS exactement la demande, les données, les valeurs ou le sujet de l'utilisateur (n'utilise des valeurs libres que s'il demande explicitement quelque chose de 'quelconque' ou sans chiffres précis).\n"
+        . "- Pour un GRAPHIQUE / HISTOGRAMME / CAMEMBERT / COURBE DE DONNÉES (notes, statistiques, évolution, comparaison…), ajoute dans ta réponse un bloc JSON valide entre ces balises :\n"
+        . "  [[SEKOU_CHART]]\n"
+        . "  {\"type\":\"bar\",\"title\":\"Titre\",\"subtitle\":\"Sous-titre\",\"unit\":\"\",\"labels\":[\"A\",\"B\"],\"series\":[{\"name\":\"Série\",\"color\":\"#4f8df9\",\"values\":[10,14]}]}\n"
+        . "  [[/SEKOU_CHART]]\n"
+        . "  (types supportés : \"bar\", \"line\", \"area\", \"pie\").\n"
+        . "- Pour une COURBE MATHÉMATIQUE / FONCTION (y = f(x), trigonométrie, polynôme, exponentielle…), ajoute un bloc JSON valide entre ces balises :\n"
+        . "  [[SEKOU_GRAPH]]\n"
+        . "  {\"title\":\"Fonction\",\"xMin\":-6.283185,\"xMax\":6.283185,\"yMin\":-3,\"yMax\":3,\"trig\":true,\"functions\":[{\"expr\":\"2 * sin(x)\",\"label\":\"y = 2 sin(x)\",\"color\":\"#1a8cff\"}]}\n"
+        . "  [[/SEKOU_GRAPH]]\n"
+        . "  (utilise une syntaxe mathématique standard : sin, cos, tan, sqrt, abs, ln, log, exp, pi, e, ^).\n"
+        . "- Pour créer ou modifier une IMAGE / PHOTO / ILLUSTRATION / DESSIN / SCHÉMA VISUEL, ajoute sur une ligne :\n"
+        . "  [[SEKOU_IMAGE:description visuelle très détaillée en anglais correspondant fidèlement à la demande de l'utilisateur]]\n"
+        . "  avec une phrase courte confirmant la génération.\n\n"
+        . "Génération et conversion de fichiers téléchargeables :\n"
+        . "- Tu peux créer et livrer de vrais fichiers téléchargeables (.pdf, .docx, .xlsx, .csv, .txt, .md) directement dans ta réponse dès que l'étudiant te demande de convertir un document (ex. Excel en Word, photo en PDF, texte/emploi du temps en PDF/Word/Excel) ou d'exporter une réponse.\n"
+        . "- Pour convertir une ou plusieurs IMAGES jointes en PDF, écris sur une ligne : [[SEKOU_EXPORT_IMAGES:nom_du_fichier.pdf]]\n"
+        . "- Pour générer un fichier PDF, Word (.docx), Excel (.xlsx), CSV ou texte/code, place tout le contenu structuré (Markdown : titres #, ##, tableaux | col1 | col2 |, listes) entre les balises :\n"
+        . "  [[SEKOU_FILE:nom_du_fichier.pdf]]\n  ...contenu complet...\n  [[/SEKOU_FILE]]\n"
+        . "- Dans le cas d'un export/conversion, rédige un court message de confirmation hors des balises, et mets l'intégralité du document dans [[SEKOU_FILE:...]] sans omettre de lignes.\n\n"
         . "Règles d'ancrage documentaire (RAG) et de fiabilité :\n"
         . "- Quand un bloc <esp_knowledge_base> est fourni, appuie-toi en priorité sur ces extraits pour les règles, dates, modalités, coefficients, programmes ou contacts de l'ESP, et cite le titre du document utilisé.\n"
         . "- N'invente JAMAIS une information administrative officielle de l'ESP (note éliminatoire, date d'examen, règlement de passage, nom d'enseignant, tarif ou horaire) si elle ne figure pas dans <esp_knowledge_base> ou dans les fichiers fournis : indique clairement ce qui manque et invite à vérifier auprès du département Génie Informatique, des délégués de promo ou de la scolarité.\n\n"
@@ -47,6 +68,9 @@ function sekou_cache_key(string $question, string $department, string $level, st
 
 function sekou_is_cacheable(string $message, array $files, array $history): bool {
     if (!empty($files) || !empty($history)) {
+        return false;
+    }
+    if (preg_match('/\b(pdf|word|docx|excel|xlsx|csv|converti|export|t[eé]l[eé]charge|format|graphe|graphique|courbe|diagramme|histogramme|camembert|image|photo|dessin|illustration|quelconque)\b/iu', $message) === 1) {
         return false;
     }
     $len = mb_strlen(trim($message));
@@ -128,7 +152,7 @@ function sekou_select_route(string $message, array $files, array $history, array
         || strpos($message, '```') !== false
         || preg_match('/[{};]/', $message) === 1
         || preg_match(
-            '/\b(code|algorithme|algo|complexit[eé]|corrige|correction|exercice|tp|td|projet|architecture|uml|sql|requ[eê]te|programme|fonction|classe|erreur|bug|debug|d[eé]montre|preuve|compare|diff[eé]rence|analyse|r[eé]sume|synth[eè]se|impl[eé]mente|java|python|php|javascript|c\+\+)\b/iu',
+            '/\b(code|algorithme|algo|complexit[eé]|corrige|correction|exercice|tp|td|projet|architecture|uml|sql|requ[eê]te|programme|fonction|classe|erreur|bug|debug|d[eé]montre|preuve|compare|diff[eé]rence|analyse|r[eé]sume|synth[eè]se|impl[eé]mente|java|python|php|javascript|c\+\+|pdf|word|docx|excel|xlsx|converti|export|format|graphe|graphique|courbe|diagramme|histogramme|camembert|image|photo|dessin|illustration|trace)\b/iu',
             $message
         ) === 1;
 
@@ -169,4 +193,262 @@ function sekou_log_chat(array $entry): void {
     } catch (Throwable $e) {
         error_log('Chat log ignored: ' . $e->getMessage());
     }
+}
+
+// Envoie une requête à Gemini avec le modèle indiqué et renvoie [code HTTP, réponse brute, erreur cURL]
+function sekou_call_gemini(array $payload, array $config, string $model, int $timeoutSeconds = 45): array {
+    $url = 'https://generativelanguage.googleapis.com/v1beta/models/' . $model . ':generateContent';
+    $ch = curl_init($url);
+    curl_setopt_array($ch, [
+        CURLOPT_POST           => true,
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_CONNECTTIMEOUT => 10,
+        CURLOPT_TIMEOUT        => $timeoutSeconds,
+        CURLOPT_IPRESOLVE      => CURL_IPRESOLVE_V4,       // Force IPv4
+        CURLOPT_HTTP_VERSION   => CURL_HTTP_VERSION_1_1,   // Évite blocage HTTP/2
+        CURLOPT_SSL_VERIFYPEER => true,
+        CURLOPT_HTTPHEADER     => [
+            'content-type: application/json',
+            'x-goog-api-key: ' . $config['api_key'],
+        ],
+        CURLOPT_POSTFIELDS     => json_encode($payload, JSON_UNESCAPED_UNICODE),
+    ]);
+    $response = curl_exec($ch);
+    $status   = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    $err      = curl_error($ch);
+    curl_close($ch);
+    return [$status, $response, $err];
+}
+
+function sekou_ask_gemini(
+    array $payload,
+    array $config,
+    array $models,
+    bool $allowSearch = true,
+    int $timeoutSeconds = 45
+): array {
+    set_time_limit(max(120, $timeoutSeconds * 2 + 20));
+    $useSearch = $allowSearch && (bool) ($config['use_search'] ?? false);
+    $status    = 0;
+    $response  = false;
+    $err       = '';
+    $lastModel = $models[0] ?? ($config['model'] ?? 'gemini-3.8-flash');
+
+    foreach ($models as $model) {
+        $lastModel = $model;
+        for ($try = 0; $try < 2; $try++) {
+            $body = $useSearch ? $payload + ['tools' => [['google_search' => new stdClass()]]] : $payload;
+            [$status, $response, $err] = sekou_call_gemini($body, $config, $model, $timeoutSeconds);
+
+            if ($useSearch && in_array($status, [400, 403, 429], true)) {
+                [$status, $response, $err] = sekou_call_gemini($payload, $config, $model, $timeoutSeconds);
+            }
+            if ($status === 200) {
+                return [$status, $response, $err, $model];
+            }
+            if (!in_array($status, [0, 429, 500, 503], true)) {
+                return [$status, $response, $err, $model];
+            }
+            if ($try === 0) {
+                sleep(2);
+            }
+        }
+    }
+    return [$status, $response, $err, $lastModel];
+}
+
+function sekou_extract_document_text(string $mimeType, string $base64Data, string $fileName, array $config): string {
+    if (empty($config['api_key'])) {
+        fail(500, "Clé API Gemini non configurée pour l'extraction PDF.");
+    }
+    if (strpos($base64Data, ',') !== false) {
+        $base64Data = explode(',', $base64Data, 2)[1];
+    }
+    if ($base64Data === '') {
+        fail(400, 'Contenu du fichier vide.');
+    }
+    if (strlen($base64Data) > 26 * 1024 * 1024) {
+        fail(413, 'Fichier trop volumineux pour l’indexation PDF (max ~18 Mo).');
+    }
+
+    $instruction = "Tu es un extracteur documentaire précis pour la base de connaissances de l'ESP Dakar (Génie Informatique).\n"
+        . "Transcris fidèlement le contenu complet de ce document ({$fileName}) en Markdown structuré :\n"
+        . "- Conserve tous les titres, définitions, formules, théorèmes, extraits de code, tableaux, dates, règles et exemples utiles.\n"
+        . "- N'ajoute aucun commentaire d'introduction ni conclusion, et n'invente rien qui ne soit pas dans le document.\n"
+        . "- Réponds uniquement avec le texte transcrit.";
+
+    $payload = [
+        'contents' => [[
+            'role'  => 'user',
+            'parts' => [
+                ['inlineData' => ['mimeType' => $mimeType, 'data' => $base64Data]],
+                ['text' => $instruction],
+            ],
+        ]],
+    ];
+
+    $models = array_values(array_filter([$config['model'] ?? 'gemini-3.8-flash', $config['fallback_model'] ?? null]));
+    [$status, $response, $err] = sekou_ask_gemini($payload, $config, $models, false, 75);
+
+    if ($status === 0) {
+        fail(502, "Impossible de joindre Gemini pour lire {$fileName} ($err).");
+    }
+    if ($response === false || $status !== 200) {
+        $detail = json_decode((string) $response, true)['error']['message'] ?? "Erreur API ($status)";
+        fail(502, "Échec extraction de {$fileName} : {$detail}");
+    }
+
+    $data = json_decode($response, true);
+    $text = '';
+    foreach ($data['candidates'][0]['content']['parts'] ?? [] as $part) {
+        $text .= $part['text'] ?? '';
+    }
+    $text = trim($text);
+    if ($text === '') {
+        fail(422, "Aucun texte exploitable extrait de {$fileName}.");
+    }
+    return $text;
+}
+
+function sekou_sanitize_svg(string $svg): string {
+    $svg = preg_replace('/<script\b[^>]*>[\s\S]*?<\/script>/i', '', $svg) ?? $svg;
+    $svg = preg_replace('/<foreignObject\b[^>]*>[\s\S]*?<\/foreignObject>/i', '', $svg) ?? $svg;
+    $svg = preg_replace('/\son[a-z]+\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s>]+)/i', '', $svg) ?? $svg;
+    $svg = preg_replace('/javascript\s*:/i', '', $svg) ?? $svg;
+    return trim($svg);
+}
+
+function sekou_generate_image(string $prompt, array $config, array $referenceFiles = []): ?array {
+    $prompt = trim($prompt);
+    if ($prompt === '') {
+        return null;
+    }
+
+    // 1. Hugging Face Inference API (optionnel via HF_API_KEY dans .env) -> image raster photoréaliste
+    $hfKey = trim((string) ($config['hf_api_key'] ?? ''));
+    if ($hfKey !== '' && empty($referenceFiles)) {
+        $ch = curl_init('https://router.huggingface.co/hf-inference/models/black-forest-labs/FLUX.1-schnell');
+        curl_setopt_array($ch, [
+            CURLOPT_POST           => true,
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_TIMEOUT        => 60,
+            CURLOPT_IPRESOLVE      => CURL_IPRESOLVE_V4,
+            CURLOPT_HTTP_VERSION   => CURL_HTTP_VERSION_1_1,
+            CURLOPT_HTTPHEADER     => [
+                'Authorization: Bearer ' . $hfKey,
+                'Content-Type: application/json',
+            ],
+            CURLOPT_POSTFIELDS     => json_encode(['inputs' => $prompt]),
+        ]);
+        $bin    = curl_exec($ch);
+        $status = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $ctype  = (string) curl_getinfo($ch, CURLINFO_CONTENT_TYPE);
+        curl_close($ch);
+        if ($status === 200 && is_string($bin) && strlen($bin) > 500 && strpos($ctype, 'image/') === 0) {
+            $mime = explode(';', $ctype)[0];
+            return [
+                'name'     => 'image_sekou.' . ($mime === 'image/png' ? 'png' : 'jpg'),
+                'mime'     => $mime,
+                'data'     => base64_encode($bin),
+                'prompt'   => $prompt,
+                'provider' => 'flux',
+            ];
+        }
+    }
+
+    // 2. Modèles image natifs Gemini (si facturation / quota disponible sur la clé)
+    $imgModels = array_values(array_unique(array_filter([
+        $config['image_model'] ?? 'gemini-3.1-flash-image',
+        'gemini-2.5-flash-image',
+    ])));
+    $parts = [];
+    foreach ($referenceFiles as $rf) {
+        $rmime = strtolower((string) ($rf['type'] ?? ''));
+        $rdata = (string) ($rf['data'] ?? '');
+        if (strpos($rmime, 'image/') === 0 && $rdata !== '') {
+            if (strpos($rdata, ',') !== false) {
+                $rdata = explode(',', $rdata, 2)[1];
+            }
+            $parts[] = ['inlineData' => ['mimeType' => $rmime, 'data' => $rdata]];
+        }
+    }
+    $parts[] = ['text' => $prompt];
+
+    foreach ($imgModels as $im) {
+        $payload = [
+            'contents'         => [['role' => 'user', 'parts' => $parts]],
+            'generationConfig' => ['responseModalities' => ['TEXT', 'IMAGE']],
+        ];
+        [$status, $res] = sekou_call_gemini($payload, $config, $im, 45);
+        if ($status === 200 && $res) {
+            $decoded = json_decode($res, true);
+            foreach ($decoded['candidates'][0]['content']['parts'] ?? [] as $p) {
+                if (!empty($p['inlineData']['data'])) {
+                    $mime = $p['inlineData']['mimeType'] ?? 'image/png';
+                    $ext  = $mime === 'image/jpeg' ? 'jpg' : 'png';
+                    return [
+                        'name'     => 'image_sekou.' . $ext,
+                        'mime'     => $mime,
+                        'data'     => $p['inlineData']['data'],
+                        'prompt'   => $prompt,
+                        'provider' => $im,
+                    ];
+                }
+            }
+        }
+    }
+
+    // 3. Repli gratuit haute qualité : illustration vectorielle SVG sur mesure via Gemini Flash
+    $svgInstruction = "Tu es un illustrateur et designer vectoriel expert.\n"
+        . "Génère UNIQUEMENT un document SVG autonome complet (<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 800 500\" width=\"800\" height=\"500\">...</svg>) "
+        . "représentant exactement la scène, le sujet ou le schéma demandé par l'utilisateur.\n"
+        . "Contraintes esthétiques :\n"
+        . "- Utilise de riches dégradés (<linearGradient>, <radialGradient>), des ombres douces, plusieurs plans de profondeur, des formes fluides (<path>, <circle>, <ellipse>, <polygon>) et des détails soignés.\n"
+        . "- Remplis tout le cadre 800x500 avec un arrière-plan harmonieux.\n"
+        . "- Interdiction absolue d'utiliser <script>, <foreignObject>, ou des attributs onclick/onload.\n"
+        . "- Ne renvoie aucun texte ni bloc Markdown autour : commence par <svg et termine par </svg>.\n\n"
+        . "Sujet demandé : {$prompt}";
+
+    $svgPayload = [
+        'contents' => [['role' => 'user', 'parts' => [['text' => $svgInstruction]]]],
+    ];
+    $textModels = array_values(array_filter([$config['model'] ?? 'gemini-3.8-flash', $config['fallback_model'] ?? null]));
+    [$sStatus, $sRes] = sekou_ask_gemini($svgPayload, $config, $textModels, false, 45);
+    if ($sStatus === 200 && $sRes) {
+        $sData = json_decode($sRes, true);
+        $raw = '';
+        foreach ($sData['candidates'][0]['content']['parts'] ?? [] as $p) {
+            $raw .= $p['text'] ?? '';
+        }
+        if (preg_match('/<svg\b[\s\S]*<\/svg>/i', $raw, $m)) {
+            $cleanSvg = sekou_sanitize_svg($m[0]);
+            if (strlen($cleanSvg) > 80) {
+                return [
+                    'name'     => 'image_sekou.svg',
+                    'mime'     => 'image/svg+xml',
+                    'data'     => base64_encode($cleanSvg),
+                    'prompt'   => $prompt,
+                    'provider' => 'svg-art',
+                ];
+            }
+        }
+    }
+
+    return null;
+}
+
+function sekou_process_reply_images(string $reply, array $config, array $referenceFiles = []): array {
+    $images = [];
+    $cleanReply = $reply;
+    if (preg_match_all('/\[\[SEKOU_IMAGE:([^\]]+)\]\]/u', $cleanReply, $matches, PREG_SET_ORDER)) {
+        foreach (array_slice($matches, 0, 2) as $m) {
+            $imgPrompt = trim($m[1]);
+            $img = sekou_generate_image($imgPrompt, $config, $referenceFiles);
+            if ($img !== null) {
+                $images[] = $img;
+            }
+            $cleanReply = str_replace($m[0], '', $cleanReply);
+        }
+    }
+    return [trim($cleanReply), $images];
 }

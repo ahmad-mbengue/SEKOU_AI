@@ -2,6 +2,7 @@
 require __DIR__ . '/bootstrap.php';
 require __DIR__ . '/rag.php';
 require __DIR__ . '/ai_core.php';
+require __DIR__ . '/file_tools.php';
 
 $startedAt = microtime(true);
 
@@ -12,6 +13,7 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 $input   = json_decode(file_get_contents('php://input'), true);
 $convId  = $input['conversation_id'] ?? '';
 $message = trim($input['message'] ?? '');
+$mode    = trim((string) ($input['mode'] ?? 'chat'));
 $files   = $input['files'] ?? []; // [{ name: string, type: string, data: base64 }]
 
 if (!valid_conversation_id($convId) || ($message === '' && empty($files))) {
@@ -39,25 +41,23 @@ if (count($files) > 5) {
 
 const MAX_FILE_B64_BYTES = 28 * 1024 * 1024; // ~20 Mo décodé en base64
 $currentParts = [];
+$preparedFiles = [];
 foreach ($files as $f) {
     if (!is_array($f)) {
         continue;
     }
-    $mime = trim((string) ($f['type'] ?? ''));
     $data = (string) ($f['data'] ?? '');
-    if ($mime !== '' && $data !== '') {
-        if (strpos($data, ',') !== false) {
-            $data = explode(',', $data, 2)[1];
-        }
-        if (strlen($data) > MAX_FILE_B64_BYTES) {
-            fail(413, 'Un fichier dépasse la taille maximale autorisée (20 Mo).');
-        }
-        $currentParts[] = [
-            'inlineData' => [
-                'mimeType' => $mime,
-                'data'     => $data,
-            ]
-        ];
+    if ($data === '') {
+        continue;
+    }
+    $b64 = strpos($data, ',') !== false ? explode(',', $data, 2)[1] : $data;
+    if (strlen($b64) > MAX_FILE_B64_BYTES) {
+        fail(413, 'Un fichier dépasse la taille maximale autorisée (20 Mo).');
+    }
+    $prep = sekou_prepare_file_for_gemini($f);
+    if (!empty($prep['part'])) {
+        $currentParts[] = $prep['part'];
+        $preparedFiles[] = $prep;
     }
 }
 
@@ -101,7 +101,7 @@ $exists    = check_access($convId, $uid);
 $history   = $exists ? load_messages($convId) : [];
 
 // Vérification du cache FAQ (uniquement 1er message sans pièce jointe, invalidé si les docs RAG changent)
-$cacheable = sekou_is_cacheable($message, $files, $history);
+$cacheable = $mode !== 'image' && sekou_is_cacheable($message, $files, $history);
 $ragVer    = $cacheable ? sekou_rag_version($department, $level) : '';
 $cacheKey  = $cacheable ? sekou_cache_key($message, $department, $level, $ragVer) : '';
 $cached    = $cacheable ? sekou_cache_get($cacheKey) : null;
@@ -141,65 +141,9 @@ if ($cached !== null) {
         'contents'          => $contents,
     ];
 
-    // Envoie une requête à Gemini avec le modèle indiqué et renvoie [code HTTP, réponse brute, erreur cURL]
-    function call_gemini(array $payload, array $config, string $model): array {
-        $url = 'https://generativelanguage.googleapis.com/v1beta/models/' . $model . ':generateContent';
-        $ch = curl_init($url);
-        curl_setopt_array($ch, [
-            CURLOPT_POST           => true,
-            CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_CONNECTTIMEOUT => 10,
-            CURLOPT_TIMEOUT        => 35,
-            CURLOPT_IPRESOLVE      => CURL_IPRESOLVE_V4,       // Force IPv4
-            CURLOPT_HTTP_VERSION   => CURL_HTTP_VERSION_1_1,   // Évite blocage HTTP/2
-            CURLOPT_SSL_VERIFYPEER => true,
-            CURLOPT_HTTPHEADER     => [
-                'content-type: application/json',
-                'x-goog-api-key: ' . $config['api_key'],
-            ],
-            CURLOPT_POSTFIELDS     => json_encode($payload, JSON_UNESCAPED_UNICODE),
-        ]);
-        $response = curl_exec($ch);
-        $status   = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        $err      = curl_error($ch);
-        curl_close($ch);
-        return [$status, $response, $err];
-    }
-
-    function ask_gemini(array $payload, array $config, array $models): array {
-        set_time_limit(120);
-        $useSearch = (bool) ($config['use_search'] ?? false);
-        $status    = 0;
-        $response  = false;
-        $err       = '';
-        $lastModel = $models[0] ?? $config['model'];
-
-        foreach ($models as $model) {
-            $lastModel = $model;
-            for ($try = 0; $try < 2; $try++) {
-                $body = $useSearch ? $payload + ['tools' => [['google_search' => new stdClass()]]] : $payload;
-                [$status, $response, $err] = call_gemini($body, $config, $model);
-
-                if ($useSearch && in_array($status, [400, 403, 429], true)) {
-                    [$status, $response, $err] = call_gemini($payload, $config, $model);
-                }
-                if ($status === 200) {
-                    return [$status, $response, $err, $model];
-                }
-                if (!in_array($status, [0, 429, 500, 503], true)) {
-                    return [$status, $response, $err, $model];
-                }
-                if ($try === 0) {
-                    sleep(2);
-                }
-            }
-        }
-        return [$status, $response, $err, $lastModel];
-    }
-
     $route     = sekou_select_route($message, $files, $history, $config);
     $routeTier = $route['tier'];
-    [$status, $response, $err, $usedModel] = ask_gemini($payload, $config, $route['models']);
+    [$status, $response, $err, $usedModel] = sekou_ask_gemini($payload, $config, $route['models']);
 
     if ($status === 0) {
         sekou_log_chat([
@@ -256,7 +200,7 @@ if ($cached !== null) {
         fail(502, "L'IA n'a renvoyé aucune réponse. Reformule ta question.");
     }
 
-    if ($cacheable) {
+    if ($cacheable && strpos($reply, '[[SEKOU_') === false) {
         sekou_cache_put(
             $cacheKey,
             $department,
@@ -269,6 +213,48 @@ if ($cached !== null) {
     }
 }
 
+// Traitement des fichiers générés / convertis ([[SEKOU_FILE:...]], [[SEKOU_EXPORT_IMAGES:...]])
+[$reply, $generatedFiles] = sekou_build_export_files($reply, $files);
+
+// Traitement des images générées ([[SEKOU_IMAGE:...]] ou mode === 'image')
+[$reply, $generatedImages] = sekou_process_reply_images($reply, $config, $files);
+if ($mode === 'image' && empty($generatedImages) && $message !== '') {
+    $img = sekou_generate_image($message, $config, $files);
+    if ($img !== null) {
+        $generatedImages[] = $img;
+    }
+}
+
+// Filet de sécurité : si des images sont jointes et l'utilisateur demande explicitement un PDF
+if (empty($generatedFiles) && !empty($files) && preg_match('/\b(en pdf|format pdf|vers pdf|to pdf|mettre.*pdf|converti.*pdf)\b/iu', $message) === 1) {
+    $hasImg = false;
+    foreach ($preparedFiles as $pf) {
+        if (strpos((string) ($pf['mime'] ?? ''), 'image/') === 0) {
+            $hasImg = true;
+            break;
+        }
+    }
+    if ($hasImg) {
+        $pdfBin = sekou_generate_pdf_from_images($files);
+        if ($pdfBin !== null) {
+            $generatedFiles[] = [
+                'name' => 'images_sekou.pdf',
+                'mime' => 'application/pdf',
+                'size' => strlen($pdfBin),
+                'data' => base64_encode($pdfBin),
+            ];
+        }
+    }
+}
+
+if ($reply === '' && !empty($generatedFiles)) {
+    $genNames = array_map(fn($g) => $g['name'], $generatedFiles);
+    $reply = 'Voici le fichier généré : ' . implode(', ', $genNames) . '.';
+}
+if ($reply === '' && !empty($generatedImages)) {
+    $reply = "Voici l'image générée selon ta demande.";
+}
+
 // Formatage du message sauvegardé en base (avec mention des fichiers joints)
 $fileNotice = '';
 if (!empty($files)) {
@@ -276,6 +262,21 @@ if (!empty($files)) {
     $fileNotice = "📎 [" . implode(', ', $names) . "]\n";
 }
 $savedUserMessage = $fileNotice . ($message !== '' ? $message : "Analyse du document");
+$savedBotMessage = $reply;
+if (!empty($generatedImages)) {
+    foreach ($generatedImages as $gi) {
+        if (strlen((string) ($gi['data'] ?? '')) <= 350000) {
+            $safeTitle = str_replace(['|', '[', ']'], '', (string) ($gi['prompt'] ?? $gi['name']));
+            $savedBotMessage .= "\n\n[[SEKOU_RENDERED_IMAGE:" . $gi['mime'] . '|' . $safeTitle . '|' . $gi['data'] . "]]";
+        } else {
+            $savedBotMessage .= "\n\n🖼️ [Image générée : " . $gi['name'] . "]";
+        }
+    }
+}
+if (!empty($generatedFiles)) {
+    $genNames = array_map(fn($g) => $g['name'], $generatedFiles);
+    $savedBotMessage .= "\n\n📄 [Fichier(s) généré(s) : " . implode(', ', $genNames) . "]";
+}
 
 // On enregistre la question et la réponse
 $pdo = db();
@@ -284,8 +285,11 @@ if (!$exists) {
     $st = $pdo->prepare('INSERT INTO conversations (id, user_id, title) VALUES (?, ?, ?) ON CONFLICT (id) DO NOTHING');
     $st->execute([$convId, $uid, mb_substr($message !== '' ? $message : $savedUserMessage, 0, 60)]);
 }
-$st = $pdo->prepare('INSERT INTO messages (conversation_id, role, content) VALUES (?, ?, ?), (?, ?, ?)');
-$st->execute([$convId, 'user', $savedUserMessage, $convId, 'assistant', $reply]);
+$st = $pdo->prepare('INSERT INTO messages (conversation_id, role, content) VALUES (?, ?, ?), (?, ?, ?) RETURNING id');
+$st->execute([$convId, 'user', $savedUserMessage, $convId, 'assistant', $savedBotMessage]);
+$insertedIds = $st->fetchAll(PDO::FETCH_COLUMN);
+$userMsgId = isset($insertedIds[0]) ? (int) $insertedIds[0] : null;
+$botMsgId  = isset($insertedIds[1]) ? (int) $insertedIds[1] : null;
 $pdo->prepare('UPDATE conversations SET updated_at = CURRENT_TIMESTAMP WHERE id = ?')->execute([$convId]);
 $pdo->commit();
 
@@ -303,9 +307,13 @@ sekou_log_chat([
 ]);
 
 echo json_encode([
-    'reply'   => $reply,
-    'sources' => $ragSources,
-    'meta'    => [
+    'reply'                => $reply,
+    'sources'              => $ragSources,
+    'generated_files'      => $generatedFiles,
+    'generated_images'     => $generatedImages,
+    'user_message_id'      => $userMsgId,
+    'assistant_message_id' => $botMsgId,
+    'meta'                 => [
         'tier'   => $routeTier,
         'model'  => $usedModel,
         'cached' => $cacheHit,
