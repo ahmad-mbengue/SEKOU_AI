@@ -21,8 +21,8 @@ function sekou_system_prompt(): string {
         . "  {\"title\":\"Fonction\",\"xMin\":-6.283185,\"xMax\":6.283185,\"yMin\":-3,\"yMax\":3,\"trig\":true,\"functions\":[{\"expr\":\"2 * sin(x)\",\"label\":\"y = 2 sin(x)\",\"color\":\"#1a8cff\"}]}\n"
         . "  [[/SEKOU_GRAPH]]\n"
         . "  (utilise une syntaxe mathématique standard : sin, cos, tan, sqrt, abs, ln, log, exp, pi, e, ^).\n"
-        . "- Pour créer ou modifier une IMAGE / PHOTO / ILLUSTRATION / DESSIN / SCHÉMA VISUEL, ajoute sur une ligne :\n"
-        . "  [[SEKOU_IMAGE:description visuelle très détaillée en anglais correspondant fidèlement à la demande de l'utilisateur]]\n"
+        . "- Pour créer ou modifier une IMAGE / PHOTO / ILLUSTRATION / DESSIN / SCÈNE VISUELLE (ex. coucher de soleil, vue sous-marine, portrait, paysage, logo…), ajoute sur une ligne :\n"
+        . "  [[SEKOU_IMAGE:rich detailed English visual prompt describing subject, foreground/background, lighting, colors, atmosphere, photorealistic photography or requested art style]]\n"
         . "  avec une phrase courte confirmant la génération.\n\n"
         . "Génération et conversion de fichiers téléchargeables :\n"
         . "- Tu peux créer et livrer de vrais fichiers téléchargeables (.pdf, .docx, .xlsx, .csv, .txt, .md) directement dans ta réponse dès que l'étudiant te demande de convertir un document (ex. Excel en Word, photo en PDF, texte/emploi du temps en PDF/Word/Excel) ou d'exporter une réponse.\n"
@@ -398,7 +398,66 @@ function sekou_generate_image(string $prompt, array $config, array $referenceFil
         }
     }
 
-    // 3. Repli gratuit haute qualité : illustration vectorielle SVG sur mesure via Gemini Flash
+    // 3. Repli photoréaliste gratuit (Pollinations FLUX) -> vraie image JPEG haute qualité
+    $pollPrompt = $prompt;
+    if (!empty($referenceFiles)) {
+        // Si l'utilisateur demande de modifier une image existante sans Gemini Image payant, on fusionne la scène décrite
+        $descPayload = [
+            'contents' => [[
+                'role'  => 'user',
+                'parts' => [
+                    ['inlineData' => [
+                        'mimeType' => strtolower((string) ($referenceFiles[0]['type'] ?? 'image/png')),
+                        'data'     => (strpos((string) ($referenceFiles[0]['data'] ?? ''), ',') !== false
+                            ? explode(',', (string) $referenceFiles[0]['data'], 2)[1]
+                            : (string) ($referenceFiles[0]['data'] ?? '')),
+                    ]],
+                    ['text' => "Describe this image in detail and apply the requested edit into one rich English image-generation prompt (max 80 words, no intro). Edit requested: {$prompt}"],
+                ],
+            ]],
+        ];
+        $textModels = array_values(array_filter([$config['model'] ?? 'gemini-3.8-flash', $config['fallback_model'] ?? null]));
+        [$dStatus, $dRes] = sekou_ask_gemini($descPayload, $config, $textModels, false, 30);
+        if ($dStatus === 200 && $dRes) {
+            $dJson = json_decode($dRes, true);
+            $merged = trim((string) ($dJson['candidates'][0]['content']['parts'][0]['text'] ?? ''));
+            if ($merged !== '') {
+                $pollPrompt = $merged;
+            }
+        }
+    }
+
+    $seed = random_int(1, 9999999);
+    $url = 'https://image.pollinations.ai/prompt/' . rawurlencode($pollPrompt)
+        . '?width=1024&height=640&nologo=true&seed=' . $seed;
+    $ch = curl_init($url);
+    curl_setopt_array($ch, [
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_FOLLOWLOCATION => true,
+        CURLOPT_CONNECTTIMEOUT => 10,
+        CURLOPT_TIMEOUT        => 45,
+        CURLOPT_IPRESOLVE      => CURL_IPRESOLVE_V4,
+        CURLOPT_HTTP_VERSION   => CURL_HTTP_VERSION_1_1,
+        CURLOPT_SSL_VERIFYPEER => true,
+        CURLOPT_USERAGENT      => 'SekouESP/1.0',
+    ]);
+    $bin    = curl_exec($ch);
+    $status = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    $ctype  = strtolower((string) curl_getinfo($ch, CURLINFO_CONTENT_TYPE));
+    curl_close($ch);
+    if ($status === 200 && is_string($bin) && strlen($bin) > 4000 && strpos($ctype, 'image/') === 0) {
+        $mime = explode(';', $ctype)[0];
+        $ext  = $mime === 'image/png' ? 'png' : 'jpg';
+        return [
+            'name'     => 'image_sekou.' . $ext,
+            'mime'     => $mime,
+            'data'     => base64_encode($bin),
+            'prompt'   => $prompt,
+            'provider' => 'pollinations-flux',
+        ];
+    }
+
+    // 4. Repli hors-ligne : illustration vectorielle SVG sur mesure via Gemini Flash
     $svgInstruction = "Tu es un illustrateur et designer vectoriel expert.\n"
         . "Génère UNIQUEMENT un document SVG autonome complet (<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 800 500\" width=\"800\" height=\"500\">...</svg>) "
         . "représentant exactement la scène, le sujet ou le schéma demandé par l'utilisateur.\n"

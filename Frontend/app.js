@@ -31,6 +31,7 @@ const form = document.getElementById("form");
 const text = document.getElementById("text");
 const mic = document.getElementById("mic");
 const sendBtn = document.getElementById("send");
+const stopBtn = document.getElementById("stop-btn");
 const handsFreeBtn = document.getElementById("handsfree-btn");
 const attachBtn = document.getElementById("attach");
 const attachMenu = document.getElementById("attach-menu");
@@ -66,6 +67,7 @@ let activeContextConversation = null; // conversation ciblée par le menu 3 poin
 let toastTimer = null;
 let attachedFiles = [];     // liste des fichiers préparés pour l'envoi
 let imageMode = false;      // mode création d'image actif
+let activeGeneration = null; // requête /chat.php en cours ({ controller, aborted, thinking, wait, meBubble })
 
 // Notification Toast
 function showToast(message) {
@@ -86,11 +88,12 @@ async function api(path, options = {}) {
   return res;
 }
 
-function postJson(path, data) {
+function postJson(path, data, extraOptions = {}) {
   return api(path, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(data),
+    ...extraOptions,
   });
 }
 
@@ -835,6 +838,29 @@ function setBusy(state) {
   updateRightButton();
 }
 
+function abortActiveGeneration(showStoppedNote = false) {
+  if (!activeGeneration) return;
+  const gen = activeGeneration;
+  activeGeneration = null;
+  gen.aborted = true;
+  try { gen.controller.abort(); } catch {}
+  try { gen.thinking?.stop(); } catch {}
+  if ("speechSynthesis" in window) speechSynthesis.cancel();
+  if (gen.wait && gen.wait.isConnected) {
+    if (showStoppedNote) {
+      gen.wait.className = "msg bot";
+      gen.wait.textContent = "Génération arrêtée.";
+    } else {
+      gen.wait.remove();
+    }
+  }
+  setBusy(false);
+}
+
+stopBtn?.addEventListener("click", () => {
+  abortActiveGeneration(true);
+});
+
 function getEditableMessageText(raw) {
   return String(raw || "").replace(/^📎 \[[^\]]+\]\n?/, "").trim();
 }
@@ -915,10 +941,6 @@ function attachMessageActions(msgEl, role, rawText) {
 }
 
 function startEditMessage(msgEl) {
-  if (busy) {
-    showToast("Patiente la fin de la réponse en cours.");
-    return;
-  }
   const bubble = msgEl.querySelector(":scope > .msg-bubble");
   const actionsBar = msgEl.querySelector(":scope > .msg-actions");
   if (!bubble || msgEl.querySelector(":scope > .msg-edit-box")) return;
@@ -954,15 +976,20 @@ function startEditMessage(msgEl) {
   };
 
   const commitEdit = async () => {
-    if (busy) return;
     const newText = textarea.value.trim();
-    if (!newText) {
+    const savedFiles = Array.isArray(msgEl._attachedFiles) ? msgEl._attachedFiles : [];
+    if (!newText && savedFiles.length === 0) {
       showToast("Le message ne peut pas être vide.");
       return;
     }
     if (newText === originalPrompt) {
       cancelEdit();
       return;
+    }
+
+    // Si une génération est en cours, on l'interrompt proprement avant de relancer le prompt modifié
+    if (busy || activeGeneration) {
+      abortActiveGeneration(false);
     }
 
     saveBtn.disabled = true;
@@ -987,6 +1014,9 @@ function startEditMessage(msgEl) {
       msgEl.nextElementSibling.remove();
     }
     msgEl.remove();
+    if (savedFiles.length > 0) {
+      attachedFiles = savedFiles;
+    }
     send(newText);
   };
 
@@ -1196,7 +1226,7 @@ async function refreshList() {
 }
 
 async function openConversation(id) {
-  if (busy) return;
+  if (busy || activeGeneration) abortActiveGeneration(false);
   const lockedSet = getLockedSet();
   if (lockedSet.has(id)) {
     showToast("Cette discussion est verrouillée.");
@@ -1211,6 +1241,7 @@ async function openConversation(id) {
 
 function newChat() {
   if (!user) return;
+  if (busy || activeGeneration) abortActiveGeneration(false);
   if ("speechSynthesis" in window) speechSynthesis.cancel();
   setConversation(crypto.randomUUID());
   setBusy(false);
@@ -1392,11 +1423,19 @@ async function send(message = "") {
   adjustComposerHeight();
 
   const id = conversationId;
-  setBusy(true);
   const userVisibleText = message.trim() ? message : (currentFiles.length ? "Analyse du document" : "");
   const meBubble = add("me", message, "", currentFiles);
+  meBubble._attachedFiles = currentFiles;
+  if (userVisibleText) {
+    attachMessageActions(meBubble, "me", userVisibleText);
+  }
+
   const thinking = startThinkingAnimation(currentFiles, message, wasImageMode);
   const wait = thinking.bubble;
+  const controller = new AbortController();
+  const reqState = { controller, aborted: false, thinking, wait, meBubble };
+  activeGeneration = reqState;
+  setBusy(true);
 
   try {
     const r = await postJson("/chat.php", {
@@ -1404,12 +1443,13 @@ async function send(message = "") {
       message,
       mode: wasImageMode ? "image" : "chat",
       files: currentFiles.map(f => ({ name: f.name, type: f.type, data: f.data }))
-    });
+    }, { signal: controller.signal });
     const data = await r.json();
     if (!r.ok) throw new Error(data.error);
     thinking.stop();
-    if (id !== conversationId) return;
+    if (reqState.aborted || id !== conversationId) return;
 
+    activeGeneration = null;
     setBusy(false);
     if (data.user_message_id) meBubble.dataset.messageId = String(data.user_message_id);
     if (!meBubble.querySelector(":scope > .msg-actions") && userVisibleText) {
@@ -1463,7 +1503,8 @@ async function send(message = "") {
     speak(data.reply, () => { if (handsFree) startListening(); });
   } catch (e) {
     thinking.stop();
-    if (id !== conversationId) return;
+    if (reqState.aborted || e?.name === "AbortError" || id !== conversationId) return;
+    activeGeneration = null;
     setBusy(false);
     wait.className = "msg bot";
     wait.textContent = "Erreur : " + e.message + " ";
@@ -1562,8 +1603,9 @@ function updateRightButton() {
   const hasText = text.value.trim() !== "";
   const hasFiles = attachedFiles.length > 0;
   const canSend = hasText || hasFiles;
-  sendBtn.hidden = !canSend && !busy;
-  handsFreeBtn.hidden = canSend || busy;
+  if (stopBtn) stopBtn.hidden = !busy;
+  sendBtn.hidden = busy || !canSend;
+  handsFreeBtn.hidden = busy || canSend;
   sendBtn.disabled = busy || !canSend;
 }
 text.addEventListener("input", () => {

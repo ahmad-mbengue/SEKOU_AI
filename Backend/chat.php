@@ -62,6 +62,9 @@ foreach ($files as $f) {
 }
 
 $promptText = $message !== '' ? $message : (empty($files) ? '' : "Analyse ce document ou cette image joint(e) et détaille son contenu.");
+if ($mode === 'image' && $promptText !== '') {
+    $promptText = "[Mode Création d'image activé] L'utilisateur veut générer une image pour : {$promptText}. Réponds brièvement en français et inclus obligatoirement [[SEKOU_IMAGE:...]] avec une description visuelle anglaise riche et photoréaliste.";
+}
 if ($promptText !== '') {
     $currentParts[] = ['text' => $promptText];
 }

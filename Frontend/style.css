@@ -493,6 +493,8 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
 .send-btn:hover { filter: brightness(1.15); }
 .send-btn svg { width: 22px; height: 22px; }
 .send-btn[aria-pressed="true"] { background: var(--gold); color: #1a1203; }
+.stop-btn { background: var(--text); color: var(--bg); }
+.stop-btn:hover { filter: brightness(0.92); }
 
 #mic.on { background: var(--accent); color: var(--accent-ink); animation: pulse 1.3s infinite; }
 @keyframes pulse { 50% { box-shadow: 0 0 0 8px rgba(50, 72, 196, .3); } }
