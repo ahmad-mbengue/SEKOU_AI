@@ -17,6 +17,8 @@ const profileBtn = document.getElementById("profile-btn");
 const profileMenu = document.getElementById("profile-menu");
 const popoverAvatar = document.getElementById("popover-avatar");
 const popoverName = document.getElementById("popover-name");
+const userRoleEl = document.getElementById("user-role");
+const popoverBadge = document.getElementById("popover-badge");
 const speakBox = document.getElementById("speak");
 const logoutBtn = document.getElementById("logout-btn");
 const chatContextMenu = document.getElementById("chat-context-menu");
@@ -35,6 +37,19 @@ const attachMenu = document.getElementById("attach-menu");
 const btnUploadFile = document.getElementById("btn-upload-file");
 const fileInput = document.getElementById("file-input");
 const attachmentsPreview = document.getElementById("attachments-preview");
+
+// Éléments de la modale Base documentaire ESP (RAG)
+const openDocsBtn = document.getElementById("open-docs-btn");
+const docsModal = document.getElementById("docs-modal");
+const closeDocsBtn = document.getElementById("close-docs-btn");
+const docsSearchForm = document.getElementById("docs-search-form");
+const docsSearchInput = document.getElementById("docs-search-input");
+const docsSearchResults = document.getElementById("docs-search-results");
+const docsReadonlyNote = document.getElementById("docs-readonly-note");
+const docsCreateForm = document.getElementById("docs-create-form");
+const docFileImport = document.getElementById("doc-file-import");
+const docsCountEl = document.getElementById("docs-count");
+const docsListEl = document.getElementById("docs-list");
 
 let user = null;            // utilisateur connecté
 let conversationId = null;  // conversation affichée
@@ -449,6 +464,7 @@ document.addEventListener("keydown", (e) => {
     closeProfileMenu();
     closeContextMenu();
     closeAttachMenu();
+    if (docsModal && !docsModal.hidden) closeDocsModal();
     if (!isDesktop()) closeSidebar();
   }
 });
@@ -840,6 +856,9 @@ async function init() {
   avatar.textContent = shown.charAt(0);
   popoverName.textContent = shown;
   popoverAvatar.textContent = shown.charAt(0);
+  const deptLabel = `${user.department || "Génie Informatique"} · ${user.level || "2A"}`;
+  if (userRoleEl) userRoleEl.textContent = deptLabel;
+  if (popoverBadge) popoverBadge.textContent = `ESP Dakar · ${deptLabel}`;
 
   const hashMatch = location.hash.match(/^#chat=([a-zA-Z0-9-]{8,36})$/);
   const initialId = hashMatch ? hashMatch[1] : (localStorage.getItem("conversationId:" + user.id) || crypto.randomUUID());
@@ -960,6 +979,22 @@ async function send(message = "") {
     replySpan.className = "msg-text";
     renderFormattedText(replySpan, data.reply, true);
     wait.appendChild(replySpan);
+
+    if (Array.isArray(data.sources) && data.sources.length > 0) {
+      const srcBox = document.createElement("div");
+      srcBox.className = "msg-sources";
+      const lbl = document.createElement("span");
+      lbl.textContent = "Sources ESP :";
+      srcBox.appendChild(lbl);
+      data.sources.forEach((title) => {
+        const pill = document.createElement("span");
+        pill.className = "msg-source-pill";
+        pill.textContent = title;
+        srcBox.appendChild(pill);
+      });
+      wait.appendChild(srcBox);
+    }
+
     scrollToBottom();
     refreshList();
     speak(data.reply, () => { if (handsFree) startListening(); });
@@ -1064,3 +1099,206 @@ if (!SR) {
     else if (listening) rec.stop();
   });
 }
+
+// ===== Base documentaire ESP Dakar / Génie Info (RAG) =====
+const DOC_CATEGORY_LABELS = {
+  cours: "Cours / Support",
+  reglement: "Règlement ESP",
+  emploi_du_temps: "Emploi du temps",
+  examens: "Examens / TD / TP",
+  vie_esp: "Vie à l'ESP",
+  autre: "Autre",
+};
+
+function openDocsModal() {
+  if (!docsModal) return;
+  closeProfileMenu();
+  closeContextMenu();
+  closeAttachMenu();
+  if (!isDesktop()) closeSidebar();
+  docsModal.hidden = false;
+  loadDocs();
+}
+
+function closeDocsModal() {
+  if (!docsModal) return;
+  docsModal.hidden = true;
+}
+
+openDocsBtn?.addEventListener("click", openDocsModal);
+closeDocsBtn?.addEventListener("click", closeDocsModal);
+docsModal?.addEventListener("click", (e) => {
+  if (e.target === docsModal) closeDocsModal();
+});
+
+async function loadDocs() {
+  if (!docsListEl) return;
+  docsListEl.innerHTML = '<p class="chat-list-empty">Chargement des documents…</p>';
+  try {
+    const r = await api("/docs.php");
+    const data = await r.json();
+    const docs = data.documents || [];
+    const canManage = Boolean(data.can_manage_docs);
+
+    if (docsCreateForm) docsCreateForm.hidden = !canManage;
+    if (docsReadonlyNote) docsReadonlyNote.hidden = canManage;
+    if (docsCountEl) docsCountEl.textContent = String(docs.length);
+
+    docsListEl.textContent = "";
+    if (!docs.length) {
+      const empty = document.createElement("p");
+      empty.className = "chat-list-empty";
+      empty.textContent = "Aucun document ESP indexé pour l'instant. Ajoute un cours, règlement ou syllabus pour activer le RAG.";
+      docsListEl.appendChild(empty);
+      return;
+    }
+
+    docs.forEach((doc) => {
+      const card = document.createElement("div");
+      card.className = "doc-card";
+
+      const head = document.createElement("div");
+      head.className = "doc-card-head";
+
+      const title = document.createElement("div");
+      title.className = "doc-card-title";
+      title.textContent = doc.title;
+      head.appendChild(title);
+
+      if (canManage) {
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "doc-del-btn";
+        delBtn.textContent = "Supprimer";
+        delBtn.addEventListener("click", async () => {
+          if (!confirm(`Supprimer "${doc.title}" de la base RAG ?`)) return;
+          try {
+            const dr = await postJson("/docs.php?action=delete", { id: doc.id });
+            if (!dr.ok) throw new Error((await dr.json()).error || "Erreur.");
+            showToast("Document supprimé de la base RAG.");
+            loadDocs();
+          } catch (err) {
+            showToast("Erreur : " + err.message);
+          }
+        });
+        head.appendChild(delBtn);
+      }
+
+      const meta = document.createElement("div");
+      meta.className = "doc-card-meta";
+      [
+        DOC_CATEGORY_LABELS[doc.category] || doc.category,
+        `${doc.department} · ${doc.level}`,
+        `${doc.chunk_count} extrait(s)`,
+        doc.source_info ? `Source : ${doc.source_info}` : null,
+      ].filter(Boolean).forEach((label) => {
+        const b = document.createElement("span");
+        b.className = "doc-badge";
+        b.textContent = label;
+        meta.appendChild(b);
+      });
+
+      const excerpt = document.createElement("p");
+      excerpt.className = "doc-card-excerpt";
+      excerpt.textContent = doc.excerpt + (doc.excerpt && doc.excerpt.length >= 180 ? "…" : "");
+
+      card.appendChild(head);
+      card.appendChild(meta);
+      card.appendChild(excerpt);
+      docsListEl.appendChild(card);
+    });
+  } catch {
+    docsListEl.textContent = "Impossible de charger la base documentaire.";
+  }
+}
+
+docsSearchForm?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const q = (docsSearchInput?.value || "").trim();
+  if (!q || !docsSearchResults) {
+    if (docsSearchResults) docsSearchResults.hidden = true;
+    return;
+  }
+  docsSearchResults.hidden = false;
+  docsSearchResults.textContent = "Recherche en cours…";
+  try {
+    const r = await api(`/docs.php?action=search&q=${encodeURIComponent(q)}`);
+    const data = await r.json();
+    const matches = data.matches || [];
+    docsSearchResults.textContent = "";
+    if (!matches.length) {
+      const p = document.createElement("p");
+      p.className = "chat-list-empty";
+      p.textContent = "Aucun passage correspondant trouvé dans la base ESP.";
+      docsSearchResults.appendChild(p);
+      return;
+    }
+    matches.forEach((m) => {
+      const card = document.createElement("div");
+      card.className = "doc-card";
+      const title = document.createElement("div");
+      title.className = "doc-card-title";
+      title.textContent = `${m.title} (extrait #${Number(m.chunk_index) + 1})`;
+      const textP = document.createElement("p");
+      textP.className = "doc-card-excerpt";
+      textP.textContent = m.content;
+      card.appendChild(title);
+      card.appendChild(textP);
+      docsSearchResults.appendChild(card);
+    });
+  } catch {
+    docsSearchResults.textContent = "Erreur lors du test de recherche.";
+  }
+});
+
+docFileImport?.addEventListener("change", async (e) => {
+  const file = e.target.files?.[0];
+  if (!file) return;
+  try {
+    const contentText = await file.text();
+    const titleInput = document.getElementById("doc-title");
+    const contentInput = document.getElementById("doc-content");
+    if (titleInput && !titleInput.value.trim()) {
+      titleInput.value = file.name.replace(/\.[^.]+$/, "");
+    }
+    if (contentInput) {
+      contentInput.value = contentText.slice(0, 250000);
+    }
+    showToast(`Fichier "${file.name}" chargé dans le formulaire.`);
+  } catch {
+    showToast("Impossible de lire ce fichier texte.");
+  }
+  docFileImport.value = "";
+});
+
+docsCreateForm?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const titleEl = document.getElementById("doc-title");
+  const catEl = document.getElementById("doc-category");
+  const scopeEl = document.getElementById("doc-scope");
+  const srcEl = document.getElementById("doc-source");
+  const contentEl = document.getElementById("doc-content");
+  const submitBtn = document.getElementById("doc-submit-btn");
+
+  const [department, level] = (scopeEl?.value || "Genie Informatique|2A").split("|");
+  if (submitBtn) submitBtn.disabled = true;
+  try {
+    const r = await postJson("/docs.php?action=create", {
+      title: titleEl?.value || "",
+      category: catEl?.value || "cours",
+      department,
+      level,
+      source_info: srcEl?.value || "",
+      content: contentEl?.value || "",
+    });
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.error || "Erreur lors de l'indexation.");
+    showToast(`Document indexé (${data.chunk_count} extrait(s)) !`);
+    docsCreateForm.reset();
+    loadDocs();
+  } catch (err) {
+    showToast("Erreur : " + err.message);
+  } finally {
+    if (submitBtn) submitBtn.disabled = false;
+  }
+});

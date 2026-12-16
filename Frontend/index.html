@@ -32,6 +32,11 @@
     Nouvelle discussion
     </button>
 
+    <button type="button" id="open-docs-btn" class="side-nav-btn">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+    <span>Base ESP · Génie Info</span>
+    </button>
+
     <h2 class="side-title">Discussions</h2>
     <nav id="chat-list" class="chat-list" aria-label="Discussions récentes"></nav>
 
@@ -41,7 +46,7 @@
             <div id="avatar" class="avatar" aria-hidden="true">?</div>
             <div class="user-info-text">
                 <span id="user-name" class="user-name"></span>
-                <span class="user-role">Membre Sekou · Free</span>
+                <span id="user-role" class="user-role">Génie Informatique · 2A</span>
             </div>
             <svg class="profile-dots" viewBox="0 0 24 24" aria-hidden="true">
                 <circle cx="12" cy="12" r="1.5"/><circle cx="6" cy="12" r="1.5"/><circle cx="18" cy="12" r="1.5"/>
@@ -54,7 +59,7 @@
                 <div id="popover-avatar" class="avatar avatar-sm">?</div>
                 <div class="popover-user-details">
                     <div id="popover-name" class="popover-name"></div>
-                    <div class="popover-badge">Free</div>
+                    <div id="popover-badge" class="popover-badge">ESP Dakar · Génie Info 2A</div>
                 </div>
                 <svg class="popover-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
             </div>
@@ -132,6 +137,83 @@
 
 <!-- Notification toast -->
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+<!-- Modale Base documentaire ESP Dakar / Génie Info (RAG) -->
+<div id="docs-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="docs-modal-title" hidden>
+    <div class="modal-card">
+        <div class="modal-head">
+            <div>
+                <h2 id="docs-modal-title" class="modal-title">Base documentaire ESP · Génie Info (2A)</h2>
+                <p class="modal-subtitle">Documents et cours utilisés automatiquement par Sekou pour répondre sans inventer.</p>
+            </div>
+            <button type="button" id="close-docs-btn" class="icon-btn" aria-label="Fermer">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            </button>
+        </div>
+
+        <div class="modal-body">
+            <form id="docs-search-form" class="docs-search-bar">
+                <input type="search" id="docs-search-input" placeholder="Tester la recherche RAG (ex : rattrapage, algorithme, absences…)">
+                <button type="submit" class="btn-mini">Tester</button>
+            </form>
+            <div id="docs-search-results" class="docs-search-results" hidden></div>
+
+            <div id="docs-readonly-note" class="docs-readonly-note" hidden>
+                Mode lecture seule. Les délégués ou administrateurs configurés (<code>ADMIN_EMAILS</code> / rôle DB) peuvent ajouter ou supprimer des documents.
+            </div>
+
+            <form id="docs-create-form" class="docs-create-form" hidden>
+                <div class="docs-form-grid">
+                    <label class="docs-field">
+                        <span>Titre du document</span>
+                        <input type="text" id="doc-title" placeholder="Ex : Règlement des études ESP ou Cours Algo 2A" maxlength="180" required>
+                    </label>
+                    <label class="docs-field">
+                        <span>Catégorie</span>
+                        <select id="doc-category">
+                            <option value="cours">Cours / Support</option>
+                            <option value="reglement">Règlement ESP</option>
+                            <option value="emploi_du_temps">Emploi du temps</option>
+                            <option value="examens">Examens / TD / TP</option>
+                            <option value="vie_esp">Vie à l'ESP</option>
+                            <option value="autre">Autre</option>
+                        </select>
+                    </label>
+                    <label class="docs-field">
+                        <span>Portée</span>
+                        <select id="doc-scope">
+                            <option value="Genie Informatique|2A">Génie Informatique · 2A</option>
+                            <option value="ESP|Tous">Toute l'ESP Dakar</option>
+                        </select>
+                    </label>
+                    <label class="docs-field">
+                        <span>Source (optionnel)</span>
+                        <input type="text" id="doc-source" placeholder="Ex : Scolarité / Prof / Syllabus 2026" maxlength="255">
+                    </label>
+                </div>
+
+                <div class="docs-import-row">
+                    <label class="docs-file-label">
+                        <input type="file" id="doc-file-import" accept=".txt,.md,.csv,.json,text/*" hidden>
+                        <span>Importer un fichier (.txt, .md, .csv, .json)</span>
+                    </label>
+                    <span class="docs-hint">Ou colle directement le texte du cours / règlement ci-dessous :</span>
+                </div>
+
+                <textarea id="doc-content" rows="5" placeholder="Colle ici le contenu du document à indexer dans Sekou…" required></textarea>
+
+                <div class="docs-form-actions">
+                    <button type="submit" id="doc-submit-btn" class="btn-primary-mini">Indexer dans Sekou</button>
+                </div>
+            </form>
+
+            <div class="docs-list-header">
+                <h3>Documents indexés (<span id="docs-count">0</span>)</h3>
+            </div>
+            <div id="docs-list" class="docs-list"></div>
+        </div>
+    </div>
+</div>
 
 <div class="main">
     <header class="topbar">

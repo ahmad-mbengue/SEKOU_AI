@@ -81,6 +81,31 @@ function require_user(): int {
     return (int) $id;
 }
 
+function get_user_record(int $uid): ?array {
+    $st = db()->prepare('SELECT id, name, email, role, department, level FROM users WHERE id = ?');
+    $st->execute([$uid]);
+    $u = $st->fetch(PDO::FETCH_ASSOC);
+    return $u ?: null;
+}
+
+function is_doc_manager(array $u): bool {
+    global $config;
+    if (in_array($u['role'] ?? 'student', ['admin', 'delegue'], true)) {
+        return true;
+    }
+    $email = strtolower(trim((string) ($u['email'] ?? '')));
+    return $email !== '' && in_array($email, $config['admin_emails'] ?? [], true);
+}
+
+function require_doc_manager(): array {
+    $uid = require_user();
+    $u = get_user_record($uid);
+    if (!$u || !is_doc_manager($u)) {
+        fail(403, 'Accès réservé aux délégués et administrateurs.');
+    }
+    return $u;
+}
+
 function valid_conversation_id($id): bool {
     return is_string($id) && preg_match('/^[a-zA-Z0-9-]{8,36}$/', $id) === 1;
 }

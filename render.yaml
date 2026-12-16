@@ -18,6 +18,12 @@ services:
         value: gemini-3.8-flash
       - key: GEMINI_FALLBACK_MODEL
         value: gemini-3.1-flash-lite
+      - key: ADMIN_EMAILS
+        sync: false
+      - key: ESP_DEPARTMENT
+        value: Genie Informatique
+      - key: ESP_LEVEL
+        value: 2A
       - key: DB_HOST
         fromDatabase:
           name: sekou-db

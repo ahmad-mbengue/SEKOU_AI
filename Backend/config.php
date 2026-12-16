@@ -33,6 +33,12 @@ return [
     'fallback_model' => getenv('GEMINI_FALLBACK_MODEL') ?: 'gemini-3.1-flash-lite', // Modèle de secours
     'use_search'     => filter_var(getenv('USE_SEARCH') ?: false, FILTER_VALIDATE_BOOLEAN),
     'debug'          => filter_var(getenv('APP_DEBUG') ?: false, FILTER_VALIDATE_BOOLEAN),
+    'admin_emails'   => array_values(array_filter(array_map(
+        fn($e) => strtolower(trim($e)),
+        explode(',', (string) (getenv('ADMIN_EMAILS') ?: ''))
+    ))),
+    'esp_department' => getenv('ESP_DEPARTMENT') ?: 'Genie Informatique',
+    'esp_level'      => getenv('ESP_LEVEL') ?: '2A',
     'cookie_secure'   => $cookieSecureEnv !== false && $cookieSecureEnv !== ''
         ? filter_var($cookieSecureEnv, FILTER_VALIDATE_BOOLEAN)
         : $isHttps, // true automatiquement en HTTPS (Render), false en HTTP local

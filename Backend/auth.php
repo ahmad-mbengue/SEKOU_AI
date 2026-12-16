@@ -55,7 +55,7 @@ function check_new_password(string $password, string $confirm): void {
 }
 
 function find_user(string $email) {
-    $st = db()->prepare('SELECT id, name, email, password_hash, email_verified_at FROM users WHERE email = ?');
+    $st = db()->prepare('SELECT id, name, email, password_hash, role, department, level, email_verified_at FROM users WHERE email = ?');
     $st->execute([$email]);
     return $st->fetch(PDO::FETCH_ASSOC);
 }
@@ -66,7 +66,15 @@ function start_session(array $u): void {
 }
 
 function user_payload(array $u): array {
-    return ['id' => (int) $u['id'], 'name' => $u['name'], 'email' => $u['email']];
+    return [
+        'id'              => (int) $u['id'],
+        'name'            => $u['name'],
+        'email'           => $u['email'],
+        'role'            => $u['role'] ?? 'student',
+        'department'      => $u['department'] ?? 'Genie Informatique',
+        'level'           => $u['level'] ?? '2A',
+        'can_manage_docs' => is_doc_manager($u),
+    ];
 }
 
 //Limites de tentatives
@@ -173,9 +181,7 @@ switch ($action) {
         if (!$uid) {
             fail(401, 'Non connecté.');
         }
-        $st = db()->prepare('SELECT id, name, email FROM users WHERE id = ?');
-        $st->execute([$uid]);
-        $u = $st->fetch(PDO::FETCH_ASSOC);
+        $u = get_user_record((int) $uid);
         if (!$u) {
             fail(401, 'Non connecté.');
         }

@@ -3,17 +3,32 @@ CREATE TABLE IF NOT EXISTS users (
     name          VARCHAR(100) NOT NULL,
     email         VARCHAR(255) NOT NULL UNIQUE,
     password_hash VARCHAR(255) NOT NULL,
+    role          VARCHAR(20) NOT NULL DEFAULT 'student',
+    department    VARCHAR(80) NOT NULL DEFAULT 'Genie Informatique',
+    level         VARCHAR(20) NOT NULL DEFAULT '2A',
     email_verified_at TIMESTAMPTZ,
     created_at    TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
--- Base qui existait déjà : on ajoute la colonne et on considère les comptes actuels comme vérifiés
+-- Base qui existait déjà : on ajoute les colonnes manquantes en douceur
 DO $$
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM information_schema.columns
                 WHERE table_name = 'users' AND column_name = 'email_verified_at') THEN
         ALTER TABLE users ADD COLUMN email_verified_at TIMESTAMPTZ;
         UPDATE users SET email_verified_at = created_at;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+                WHERE table_name = 'users' AND column_name = 'role') THEN
+        ALTER TABLE users ADD COLUMN role VARCHAR(20) NOT NULL DEFAULT 'student';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+                WHERE table_name = 'users' AND column_name = 'department') THEN
+        ALTER TABLE users ADD COLUMN department VARCHAR(80) NOT NULL DEFAULT 'Genie Informatique';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+                WHERE table_name = 'users' AND column_name = 'level') THEN
+        ALTER TABLE users ADD COLUMN level VARCHAR(20) NOT NULL DEFAULT '2A';
     END IF;
 END $$;
 
@@ -80,3 +95,31 @@ BEGIN
             FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE;
     END IF;
 END $$;
+
+-- Base documentaire ESP Dakar (RAG)
+CREATE TABLE IF NOT EXISTS knowledge_documents (
+    id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    title       VARCHAR(180) NOT NULL,
+    category    VARCHAR(60) NOT NULL DEFAULT 'cours',
+    department  VARCHAR(80) NOT NULL DEFAULT 'Genie Informatique',
+    level       VARCHAR(20) NOT NULL DEFAULT '2A',
+    source_info VARCHAR(255) NOT NULL DEFAULT '',
+    raw_content TEXT NOT NULL,
+    created_by  BIGINT REFERENCES users(id) ON DELETE SET NULL,
+    is_active   BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_knowledge_docs_scope
+    ON knowledge_documents (department, level, is_active, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS knowledge_chunks (
+    id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    document_id BIGINT NOT NULL REFERENCES knowledge_documents(id) ON DELETE CASCADE,
+    chunk_index INT NOT NULL,
+    content     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_knowledge_chunks_doc
+    ON knowledge_chunks (document_id, chunk_index);
+CREATE INDEX IF NOT EXISTS idx_knowledge_chunks_tsv
+    ON knowledge_chunks USING GIN (to_tsvector('french', content));
