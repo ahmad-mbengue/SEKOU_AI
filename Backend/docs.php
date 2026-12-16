@@ -47,9 +47,30 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
         $docs = [];
     }
 
+    $canManage = is_doc_manager($user);
+    $stats = null;
+    if ($canManage) {
+        try {
+            $stStats = db()->query("
+                SELECT
+                    COUNT(*)::int AS total_requests,
+                    COUNT(*) FILTER (WHERE cache_hit = TRUE)::int AS cache_hits,
+                    COUNT(*) FILTER (WHERE route_tier = 'lite')::int AS lite_requests,
+                    COUNT(*) FILTER (WHERE route_tier = 'flash')::int AS flash_requests,
+                    COALESCE(ROUND(AVG(latency_ms))::int, 0) AS avg_latency_ms
+                FROM chat_logs
+                WHERE created_at > CURRENT_TIMESTAMP - INTERVAL '30 days'
+            ");
+            $stats = $stStats->fetch(PDO::FETCH_ASSOC) ?: null;
+        } catch (Throwable $e) {
+            $stats = null;
+        }
+    }
+
     echo json_encode([
         'documents'       => $docs,
-        'can_manage_docs' => is_doc_manager($user),
+        'can_manage_docs' => $canManage,
+        'stats'           => $stats,
     ], JSON_UNESCAPED_UNICODE);
     exit;
 }

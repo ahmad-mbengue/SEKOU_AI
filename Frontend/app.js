@@ -50,6 +50,7 @@ const docsCreateForm = document.getElementById("docs-create-form");
 const docFileImport = document.getElementById("doc-file-import");
 const docsCountEl = document.getElementById("docs-count");
 const docsListEl = document.getElementById("docs-list");
+const docsStatsEl = document.getElementById("docs-stats");
 
 let user = null;            // utilisateur connecté
 let conversationId = null;  // conversation affichée
@@ -980,18 +981,26 @@ async function send(message = "") {
     renderFormattedText(replySpan, data.reply, true);
     wait.appendChild(replySpan);
 
-    if (Array.isArray(data.sources) && data.sources.length > 0) {
+    if ((Array.isArray(data.sources) && data.sources.length > 0) || data.meta?.cached) {
       const srcBox = document.createElement("div");
       srcBox.className = "msg-sources";
-      const lbl = document.createElement("span");
-      lbl.textContent = "Sources ESP :";
-      srcBox.appendChild(lbl);
-      data.sources.forEach((title) => {
-        const pill = document.createElement("span");
-        pill.className = "msg-source-pill";
-        pill.textContent = title;
-        srcBox.appendChild(pill);
-      });
+      if (Array.isArray(data.sources) && data.sources.length > 0) {
+        const lbl = document.createElement("span");
+        lbl.textContent = "Sources ESP :";
+        srcBox.appendChild(lbl);
+        data.sources.forEach((title) => {
+          const pill = document.createElement("span");
+          pill.className = "msg-source-pill";
+          pill.textContent = title;
+          srcBox.appendChild(pill);
+        });
+      }
+      if (data.meta?.cached) {
+        const cachePill = document.createElement("span");
+        cachePill.className = "msg-source-pill";
+        cachePill.textContent = "⚡ Réponse rapide (cache)";
+        srcBox.appendChild(cachePill);
+      }
       wait.appendChild(srcBox);
     }
 
@@ -1143,6 +1152,27 @@ async function loadDocs() {
     if (docsCreateForm) docsCreateForm.hidden = !canManage;
     if (docsReadonlyNote) docsReadonlyNote.hidden = canManage;
     if (docsCountEl) docsCountEl.textContent = String(docs.length);
+
+    if (docsStatsEl) {
+      if (canManage && data.stats) {
+        docsStatsEl.hidden = false;
+        docsStatsEl.textContent = "";
+        [
+          `Requêtes (30j) : ${data.stats.total_requests}`,
+          `Cache : ${data.stats.cache_hits}`,
+          `Modèle léger : ${data.stats.lite_requests}`,
+          `Modèle complet : ${data.stats.flash_requests}`,
+          `Latence moy. : ${data.stats.avg_latency_ms} ms`,
+        ].forEach((txt) => {
+          const sp = document.createElement("span");
+          sp.className = "docs-stat-pill";
+          sp.textContent = txt;
+          docsStatsEl.appendChild(sp);
+        });
+      } else {
+        docsStatsEl.hidden = true;
+      }
+    }
 
     docsListEl.textContent = "";
     if (!docs.length) {

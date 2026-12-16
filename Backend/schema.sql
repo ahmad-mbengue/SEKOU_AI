@@ -123,3 +123,35 @@ CREATE INDEX IF NOT EXISTS idx_knowledge_chunks_doc
     ON knowledge_chunks (document_id, chunk_index);
 CREATE INDEX IF NOT EXISTS idx_knowledge_chunks_tsv
     ON knowledge_chunks USING GIN (to_tsvector('french', content));
+
+-- Cache des réponses FAQ (évite de repayer les mêmes questions simples)
+CREATE TABLE IF NOT EXISTS qa_cache (
+    cache_key     CHAR(64) PRIMARY KEY,
+    department    VARCHAR(80) NOT NULL,
+    level         VARCHAR(20) NOT NULL,
+    question_norm TEXT NOT NULL,
+    reply         TEXT NOT NULL,
+    sources       JSONB NOT NULL DEFAULT '[]'::jsonb,
+    model_used    VARCHAR(80) NOT NULL DEFAULT '',
+    hit_count     INT NOT NULL DEFAULT 0,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    expires_at    TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_qa_cache_expires ON qa_cache (expires_at);
+
+-- Journal d'observabilité (modèle utilisé, cache, latence, sources RAG, statut)
+CREATE TABLE IF NOT EXISTS chat_logs (
+    id              BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    user_id         BIGINT REFERENCES users(id) ON DELETE SET NULL,
+    conversation_id VARCHAR(36) NOT NULL,
+    route_tier      VARCHAR(20) NOT NULL,
+    model_used      VARCHAR(80) NOT NULL,
+    cache_hit       BOOLEAN NOT NULL DEFAULT FALSE,
+    rag_count       INT NOT NULL DEFAULT 0,
+    rag_sources     JSONB NOT NULL DEFAULT '[]'::jsonb,
+    has_files       BOOLEAN NOT NULL DEFAULT FALSE,
+    latency_ms      INT NOT NULL DEFAULT 0,
+    status_code     INT NOT NULL DEFAULT 200,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_chat_logs_created ON chat_logs (created_at DESC);

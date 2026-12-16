@@ -531,6 +531,16 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
   background: var(--panel); border: 1px solid var(--line);
   font-size: .84rem; color: var(--muted);
 }
+.docs-stats {
+  display: flex; flex-wrap: wrap; gap: 8px;
+  padding: 8px 12px; border-radius: 12px;
+  background: var(--panel); border: 1px solid var(--line);
+  font-size: .8rem; color: var(--muted);
+}
+.docs-stat-pill {
+  padding: 2px 8px; border-radius: 999px;
+  background: var(--surface); border: 1px solid var(--line); color: var(--text);
+}
 .docs-create-form {
   display: flex; flex-direction: column; gap: 10px;
   padding: 14px; border-radius: 14px;

@@ -35,7 +35,7 @@ RUN { \
         echo "    Options -Indexes"; \
         echo "    AllowOverride None"; \
         echo "    Require all granted"; \
-        echo "    <FilesMatch \"^(config|bootstrap|mailer|init_db|rag)\\.php$|schema\\.sql$\">"; \
+        echo "    <FilesMatch \"^(config|bootstrap|mailer|init_db|rag|ai_core)\\.php$|schema\\.sql$\">"; \
         echo "        Require all denied"; \
         echo "    </FilesMatch>"; \
         echo "</Directory>"; \
