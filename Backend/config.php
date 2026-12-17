@@ -31,8 +31,10 @@ return [
     'allowed_origin' => getenv('ALLOWED_ORIGIN') ?: 'http://localhost:5500,http://127.0.0.1:5500', // origines frontend autorisées (séparées par des virgules)
     'model'          => getenv('GEMINI_MODEL') ?: 'gemini-3.8-flash',   // Modèle Google AI Studio actif
     'fallback_model' => getenv('GEMINI_FALLBACK_MODEL') ?: 'gemini-3.1-flash-lite', // Modèle de secours
-    'image_model'    => getenv('GEMINI_IMAGE_MODEL') ?: 'gemini-3.1-flash-image',   // Modèle d'image Gemini (si facturation active)
-    'hf_api_key'     => getenv('HF_API_KEY') ?: '', // Clé optionnelle Hugging Face pour images photoréalistes gratuites
+    'image_model'          => getenv('GEMINI_IMAGE_MODEL') ?: 'gemini-3.1-flash-image',   // Modèle d'image Gemini (si facturation active)
+    'hf_api_key'           => getenv('HF_API_KEY') ?: '', // Clé optionnelle Hugging Face pour images photoréalistes gratuites
+    'hf_image_model'       => getenv('HF_IMAGE_MODEL') ?: 'black-forest-labs/FLUX.1-schnell',
+    'pollinations_api_key' => getenv('POLLINATIONS_API_KEY') ?: '', // Clé optionnelle Pollinations (supprime limite 45s et débloque HD)
     'use_search'     => filter_var(getenv('USE_SEARCH') ?: false, FILTER_VALIDATE_BOOLEAN),
     'debug'          => filter_var(getenv('APP_DEBUG') ?: false, FILTER_VALIDATE_BOOLEAN),
     'admin_emails'   => array_values(array_filter(array_map(

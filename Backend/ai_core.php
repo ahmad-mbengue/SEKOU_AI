@@ -22,8 +22,8 @@ function sekou_system_prompt(): string {
         . "  [[/SEKOU_GRAPH]]\n"
         . "  (utilise une syntaxe mathématique standard : sin, cos, tan, sqrt, abs, ln, log, exp, pi, e, ^).\n"
         . "- Pour créer ou modifier une IMAGE / PHOTO / ILLUSTRATION / DESSIN / SCÈNE VISUELLE (ex. coucher de soleil, vue sous-marine, portrait, paysage, logo…), ajoute sur une ligne :\n"
-        . "  [[SEKOU_IMAGE:rich detailed English visual prompt describing subject, foreground/background, lighting, colors, atmosphere, photorealistic photography or requested art style]]\n"
-        . "  avec une phrase courte confirmant la génération.\n\n"
+        . "  [[SEKOU_IMAGE:cinematic English prompt (35-65 words): concrete hero subject in foreground + rich midground/background depth + dramatic lighting & reflections + crisp realistic textures, camera/lens feel, vibrant natural colors, zero text or watermarks]]\n"
+        . "  Si la demande est libre ('image incroyable', 'quelconque'…), invente une scène spectaculaire et précise plutôt qu'un paysage vide. Ajoute une courte phrase en français.\n\n"
         . "Génération et conversion de fichiers téléchargeables :\n"
         . "- Tu peux créer et livrer de vrais fichiers téléchargeables (.pdf, .docx, .xlsx, .csv, .txt, .md) directement dans ta réponse dès que l'étudiant te demande de convertir un document (ex. Excel en Word, photo en PDF, texte/emploi du temps en PDF/Word/Excel) ou d'exporter une réponse.\n"
         . "- Pour convertir une ou plusieurs IMAGES jointes en PDF, écris sur une ligne : [[SEKOU_EXPORT_IMAGES:nom_du_fichier.pdf]]\n"
@@ -324,10 +324,11 @@ function sekou_generate_image(string $prompt, array $config, array $referenceFil
         return null;
     }
 
-    // 1. Hugging Face Inference API (optionnel via HF_API_KEY dans .env) -> image raster photoréaliste
-    $hfKey = trim((string) ($config['hf_api_key'] ?? ''));
+    // 1. Hugging Face Inference API (optionnel via HF_API_KEY dans .env) -> image raster photoréaliste sans filigrane
+    $hfKey   = trim((string) ($config['hf_api_key'] ?? ''));
+    $hfModel = trim((string) ($config['hf_image_model'] ?? 'black-forest-labs/FLUX.1-schnell'));
     if ($hfKey !== '' && empty($referenceFiles)) {
-        $ch = curl_init('https://router.huggingface.co/hf-inference/models/black-forest-labs/FLUX.1-schnell');
+        $ch = curl_init('https://router.huggingface.co/hf-inference/models/' . $hfModel);
         curl_setopt_array($ch, [
             CURLOPT_POST           => true,
             CURLOPT_RETURNTRANSFER => true,
@@ -338,7 +339,10 @@ function sekou_generate_image(string $prompt, array $config, array $referenceFil
                 'Authorization: Bearer ' . $hfKey,
                 'Content-Type: application/json',
             ],
-            CURLOPT_POSTFIELDS     => json_encode(['inputs' => $prompt]),
+            CURLOPT_POSTFIELDS     => json_encode([
+                'inputs'     => $prompt,
+                'parameters' => ['width' => 1280, 'height' => 800],
+            ]),
         ]);
         $bin    = curl_exec($ch);
         $status = curl_getinfo($ch, CURLINFO_HTTP_CODE);
@@ -427,34 +431,84 @@ function sekou_generate_image(string $prompt, array $config, array $referenceFil
         }
     }
 
+    // Enrichissement automatique si le prompt est court (< 16 mots) ou libre, pour éviter un rendu générique
+    $pollPrompt = $prompt;
+    if (empty($referenceFiles) && str_word_count($pollPrompt) < 16) {
+        $enrichPayload = [
+            'contents' => [[
+                'role'  => 'user',
+                'parts' => [[
+                    'text' => "Rewrite this user image request into ONE vivid, cinematic English prompt (40-65 words, no intro, no quotes): "
+                        . "include a strong foreground focal subject, rich depth layers, dramatic lighting, reflections, crisp textures, "
+                        . "photorealistic 35mm photography look (unless an artistic style was requested), and no text/watermarks.\n\nRequest: {$pollPrompt}"
+                ]],
+            ]],
+        ];
+        $textModels = array_values(array_filter([$config['model'] ?? 'gemini-3.8-flash', $config['fallback_model'] ?? null]));
+        [$eStatus, $eRes] = sekou_ask_gemini($enrichPayload, $config, $textModels, false, 25);
+        if ($eStatus === 200 && $eRes) {
+            $eJson = json_decode($eRes, true);
+            $enriched = trim((string) ($eJson['candidates'][0]['content']['parts'][0]['text'] ?? ''));
+            if ($enriched !== '') {
+                $pollPrompt = $enriched;
+            }
+        }
+    }
+
+    $pollKey = trim((string) ($config['pollinations_api_key'] ?? ''));
+    $reqW = $pollKey !== '' ? 1408 : 1280;
+    $reqH = $pollKey !== '' ? 896 : 800;
     $seed = random_int(1, 9999999);
     $url = 'https://image.pollinations.ai/prompt/' . rawurlencode($pollPrompt)
-        . '?width=1024&height=640&nologo=true&seed=' . $seed;
-    $ch = curl_init($url);
-    curl_setopt_array($ch, [
-        CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_FOLLOWLOCATION => true,
-        CURLOPT_CONNECTTIMEOUT => 10,
-        CURLOPT_TIMEOUT        => 45,
-        CURLOPT_IPRESOLVE      => CURL_IPRESOLVE_V4,
-        CURLOPT_HTTP_VERSION   => CURL_HTTP_VERSION_1_1,
-        CURLOPT_SSL_VERIFYPEER => true,
-        CURLOPT_USERAGENT      => 'SekouESP/1.0',
-    ]);
-    $bin    = curl_exec($ch);
-    $status = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-    $ctype  = strtolower((string) curl_getinfo($ch, CURLINFO_CONTENT_TYPE));
-    curl_close($ch);
-    if ($status === 200 && is_string($bin) && strlen($bin) > 4000 && strpos($ctype, 'image/') === 0) {
-        $mime = explode(';', $ctype)[0];
-        $ext  = $mime === 'image/png' ? 'png' : 'jpg';
-        return [
-            'name'     => 'image_sekou.' . $ext,
-            'mime'     => $mime,
-            'data'     => base64_encode($bin),
-            'prompt'   => $prompt,
-            'provider' => 'pollinations-flux',
+        . "?width={$reqW}&height={$reqH}&nologo=true&enhance=true&seed={$seed}";
+
+    $headers = [];
+    if ($pollKey !== '') {
+        $headers[] = 'Authorization: Bearer ' . $pollKey;
+    }
+
+    for ($attempt = 0; $attempt < 2; $attempt++) {
+        $ch = curl_init($url);
+        $opts = [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_FOLLOWLOCATION => true,
+            CURLOPT_CONNECTTIMEOUT => 10,
+            CURLOPT_TIMEOUT        => 45,
+            CURLOPT_IPRESOLVE      => CURL_IPRESOLVE_V4,
+            CURLOPT_HTTP_VERSION   => CURL_HTTP_VERSION_1_1,
+            CURLOPT_SSL_VERIFYPEER => true,
+            CURLOPT_USERAGENT      => 'SekouESP/1.0',
         ];
+        if (!empty($headers)) {
+            $opts[CURLOPT_HTTPHEADER] = $headers;
+        }
+        curl_setopt_array($ch, $opts);
+        $bin    = curl_exec($ch);
+        $status = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $ctype  = strtolower((string) curl_getinfo($ch, CURLINFO_CONTENT_TYPE));
+        curl_close($ch);
+
+        if ($status === 200 && is_string($bin) && strlen($bin) > 4000 && strpos($ctype, 'image/') === 0) {
+            $mime = explode(';', $ctype)[0];
+            $ext  = $mime === 'image/png' ? 'png' : 'jpg';
+            return [
+                'name'     => 'image_sekou.' . $ext,
+                'mime'     => $mime,
+                'data'     => base64_encode($bin),
+                'prompt'   => $prompt,
+                'provider' => 'pollinations-flux',
+            ];
+        }
+        // Si limite gratuite 45s atteinte mais courte (<= 12s), on patiente puis on retente une fois
+        if ($status === 402 && $attempt === 0 && is_string($bin) && preg_match('/after\s+(\d+)\s*s/i', $bin, $rm)) {
+            $waitSec = (int) $rm[1];
+            if ($waitSec > 0 && $waitSec <= 12) {
+                set_time_limit(60);
+                sleep($waitSec + 1);
+                continue;
+            }
+        }
+        break;
     }
 
     // 4. Repli hors-ligne : illustration vectorielle SVG sur mesure via Gemini Flash

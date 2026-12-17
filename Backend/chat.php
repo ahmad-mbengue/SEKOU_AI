@@ -63,7 +63,7 @@ foreach ($files as $f) {
 
 $promptText = $message !== '' ? $message : (empty($files) ? '' : "Analyse ce document ou cette image joint(e) et détaille son contenu.");
 if ($mode === 'image' && $promptText !== '') {
-    $promptText = "[Mode Création d'image activé] L'utilisateur veut générer une image pour : {$promptText}. Réponds brièvement en français et inclus obligatoirement [[SEKOU_IMAGE:...]] avec une description visuelle anglaise riche et photoréaliste.";
+    $promptText = "[Mode Création d'image activé] L'utilisateur veut générer une image pour : {$promptText}. Réponds brièvement en français et inclus obligatoirement [[SEKOU_IMAGE:...]] avec une direction artistique cinématographique en anglais (40-65 mots : sujet principal net au premier plan, profondeur atmosphérique, éclairage dramatique, textures réalistes, sans texte ni filigrane).";
 }
 if ($promptText !== '') {
     $currentParts[] = ['text' => $promptText];
