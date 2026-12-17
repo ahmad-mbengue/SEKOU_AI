@@ -1,17 +1,18 @@
 # Dockerfile tout-en-un pour Sekou sur Render (Frontend + Backend PHP + Apache)
 FROM php:8.2-apache
 
-# 1. Extensions PHP requises pour PostgreSQL, cURL (Gemini/Brevo) et mbstring
+# 1. Extensions PHP requises pour PostgreSQL, cURL, Gemini/Brevo et mbstring
 RUN apt-get update && apt-get install -y --no-install-recommends \
         libpq-dev \
         libcurl4-openssl-dev \
+        libonig-dev \
     && docker-php-ext-install pdo_pgsql curl mbstring \
     && rm -rf /var/lib/apt/lists/*
 
 # 2. Modules Apache utiles
 RUN a2enmod rewrite headers
 
-# 3. Configuration PHP (support des uploads base64 jusqu'à 20 Mo + appels Gemini longs)
+# 3. Configuration PHP
 RUN { \
         echo "post_max_size = 32M"; \
         echo "upload_max_filesize = 25M"; \
@@ -22,7 +23,7 @@ RUN { \
     && mkdir -p /var/lib/php/sessions /var/www/logs \
     && chown -R www-data:www-data /var/lib/php/sessions /var/www/logs
 
-# 4. Copie du Frontend à la racine Web (/) et du Backend hors racine web (/var/www/backend -> /api)
+# 4. Copie du Frontend et du Backend
 COPY Frontend/ /var/www/html/
 COPY Backend/ /var/www/backend/
 
@@ -44,5 +45,5 @@ RUN { \
 
 EXPOSE 80
 
-# 6. Adaptation au port dynamique $PORT de Render + initialisation idempotente du schéma SQL
+# 6. Adaptation au port dynamique Render et initialisation PostgreSQL
 CMD ["sh", "-c", "PORT_NUM=${PORT:-80}; sed -i \"s/Listen 80/Listen ${PORT_NUM}/g\" /etc/apache2/ports.conf && sed -i \"s/<VirtualHost \\*:80>/<VirtualHost *:${PORT_NUM}>/g\" /etc/apache2/sites-available/000-default.conf && php /var/www/backend/init_db.php && exec apache2-foreground"]
