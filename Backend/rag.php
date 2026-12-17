@@ -54,6 +54,7 @@ function rag_chunk_with_meta(string $text, int $maxChars = 900, int $overlap = 1
     $curLines = [];
     $headings = []; // level => title
     $currentPage = '';
+    $inCodeFence = false;
 
     $getSectionLabel = function (array $hd): string {
         if (empty($hd)) {
@@ -82,6 +83,17 @@ function rag_chunk_with_meta(string $text, int $maxChars = 900, int $overlap = 1
     foreach ($lines as $line) {
         $trimmed = trim($line);
 
+        // Suivi des blocs de code ``` pour ne jamais prendre #include / # comment pour un titre
+        if (preg_match('/^```/', $trimmed)) {
+            $inCodeFence = !$inCodeFence;
+            $curLines[] = $line;
+            continue;
+        }
+        if ($inCodeFence) {
+            $curLines[] = $line;
+            continue;
+        }
+
         // Détection des marqueurs de page / diapositive ([Page 12], --- Page 12 ---, Diapositive 3)
         if (preg_match('/^(?:---\s*)?(?:\*\*|\[)?\s*(Page|Slide|Diapositive)\s+(\d{1,4})\s*(?:\*\*|\])?(?:\s*---)?$/iu', $trimmed, $pm)) {
             $flushBlock();
@@ -93,8 +105,8 @@ function rag_chunk_with_meta(string $text, int $maxChars = 900, int $overlap = 1
             $currentPage = 'Page ' . $pmInline[1];
         }
 
-        // Détection des titres Markdown (#, ##, ###, ####)
-        if (preg_match('/^(#{1,4})\s*(.+)$/', $trimmed, $hm)) {
+        // Détection des titres Markdown (# titre, ## titre, ###1 titre ; exclut #include sans espace)
+        if (preg_match('/^(#{2,6}|#(?=\s))(?!#)\s*(.+)$/', $trimmed, $hm)) {
             $flushBlock();
             $lvl = strlen($hm[1]);
             $hText = trim(str_replace(['**', '__', '`'], '', $hm[2]));
@@ -106,6 +118,16 @@ function rag_chunk_with_meta(string $text, int $maxChars = 900, int $overlap = 1
                     }
                 }
             }
+            $curLines[] = $line;
+            continue;
+        }
+
+        // Secours pour PDF peu structurés sans # (ex: "Chapitre 3 : ...", "Article 5 : ...", "Exercice 2 : ...")
+        if (mb_strlen($trimmed) <= 85 && preg_match('/^(Chapitre|Section|Article|Exercice|Partie)\s+[0-9IVX]+(?:\s*[:.\-–]\s*.+)?$/iu', $trimmed)) {
+            $flushBlock();
+            $cleanSec = trim(str_replace(['**', '__', '`'], '', $trimmed));
+            $headings[2] = $cleanSec;
+            unset($headings[3], $headings[4]);
             $curLines[] = $line;
             continue;
         }
@@ -166,7 +188,8 @@ function rag_chunk_with_meta(string $text, int $maxChars = 900, int $overlap = 1
 
         $candidate = $bufferText === '' ? $para : ($bufferText . "\n\n" . $para);
         $samePage = ($bufferPage === $page) || ($bufferPage === '');
-        $canMergeSmallSection = $samePage && mb_strlen($bufferText) < 350 && mb_strlen($candidate) <= $maxChars;
+        $isBufferOnlyHeader = mb_strlen($bufferText) < 120 && strpos($bufferText, "\n") === false;
+        $canMergeSmallSection = $samePage && $isBufferOnlyHeader && mb_strlen($candidate) <= $maxChars;
         $sameScope = ($bufferText === '')
             || ($sec === $bufferSection && $samePage)
             || ($bufferSection === '' && $samePage)
@@ -174,7 +197,7 @@ function rag_chunk_with_meta(string $text, int $maxChars = 900, int $overlap = 1
 
         if ($sameScope && mb_strlen($candidate) <= $maxChars) {
             $bufferText = $candidate;
-            if ($sec !== '' && ($bufferSection === '' || mb_strlen($para) > mb_strlen($bufferText) / 2)) {
+            if ($sec !== '' && ($bufferSection === '' || $isBufferOnlyHeader || mb_strlen($para) > mb_strlen($bufferText) / 2)) {
                 $bufferSection = $sec;
             }
             if ($bufferPage === '' && $page !== '') {
@@ -308,19 +331,79 @@ function rag_embed_texts(array $texts, string $taskType = 'RETRIEVAL_DOCUMENT', 
     return ['model' => $model, 'vectors' => $allVectors];
 }
 
-function rag_embed_query(string $question, ?array $cfg = null): array {
+function rag_normalize_query(string $question): string {
+    $norm = mb_strtolower(trim($question));
+    $norm = preg_replace('/\s+/u', ' ', $norm) ?? $norm;
+    $norm = preg_replace('/[?!.\s]+$/u', '', $norm) ?? $norm;
+    return trim($norm);
+}
+
+function rag_embed_query(string $question, ?array $cfg = null, bool $usePersistentCache = true): array {
     static $memo = [];
     global $config;
     $c = $cfg ?? $config ?? [];
     $model = trim((string) ($c['embedding_model'] ?? 'gemini-embedding-001')) ?: 'gemini-embedding-001';
-    $key = md5($model . '|' . $question);
-    if (isset($memo[$key])) {
-        return $memo[$key];
+    $dims  = max(128, min(3072, (int) ($c['embedding_dims'] ?? 768)));
+    $normQ = rag_normalize_query($question);
+    if ($normQ === '') {
+        return ['model' => $model, 'vector' => [], 'cached' => false];
     }
+
+    $cacheKey = hash('sha256', $model . '|' . $dims . '|' . $normQ);
+    if (isset($memo[$cacheKey])) {
+        return $memo[$cacheKey] + ['cached' => true];
+    }
+
+    // 1. Vérification du cache persistant PostgreSQL
+    if ($usePersistentCache) {
+        try {
+            $st = db()->prepare(
+                'SELECT embedding::text AS emb_json
+                 FROM query_embeddings_cache
+                 WHERE cache_key = ? AND embedding_model = ? AND expires_at > CURRENT_TIMESTAMP'
+            );
+            $st->execute([$cacheKey, $model]);
+            $embJson = $st->fetchColumn();
+            if (is_string($embJson) && $embJson !== '') {
+                $vec = json_decode($embJson, true);
+                if (is_array($vec) && !empty($vec)) {
+                    db()->prepare('UPDATE query_embeddings_cache SET hit_count = hit_count + 1 WHERE cache_key = ?')
+                        ->execute([$cacheKey]);
+                    $memo[$cacheKey] = ['model' => $model, 'vector' => $vec];
+                    return ['model' => $model, 'vector' => $vec, 'cached' => true];
+                }
+            }
+        } catch (Throwable $e) {
+            // La table peut ne pas encore exister avant migration : on poursuit sans bloquer
+        }
+    }
+
+    // 2. Appel Gemini Embeddings si absent du cache
     $res = rag_embed_texts([$question], 'RETRIEVAL_QUERY', $c);
     $vec = $res['vectors'][0] ?? [];
-    $memo[$key] = ['model' => $res['model'] ?: $model, 'vector' => $vec];
-    return $memo[$key];
+    $usedModel = $res['model'] ?: $model;
+
+    if (!empty($vec) && $usePersistentCache) {
+        try {
+            $ins = db()->prepare(
+                "INSERT INTO query_embeddings_cache (cache_key, embedding_model, question_norm, embedding, expires_at)
+                 VALUES (?, ?, ?, ?::jsonb, CURRENT_TIMESTAMP + INTERVAL '30 days')
+                 ON CONFLICT (cache_key) DO UPDATE SET
+                    embedding = EXCLUDED.embedding,
+                    created_at = CURRENT_TIMESTAMP,
+                    expires_at = EXCLUDED.expires_at"
+            );
+            $ins->execute([$cacheKey, $usedModel, mb_substr($normQ, 0, 500), json_encode($vec)]);
+            if (random_int(1, 50) === 1) {
+                db()->exec('DELETE FROM query_embeddings_cache WHERE expires_at <= CURRENT_TIMESTAMP');
+            }
+        } catch (Throwable $e) {
+            error_log('Query embedding cache write ignored: ' . $e->getMessage());
+        }
+    }
+
+    $memo[$cacheKey] = ['model' => $usedModel, 'vector' => $vec];
+    return ['model' => $usedModel, 'vector' => $vec, 'cached' => false];
 }
 
 function rag_build_tsquery(string $question): string {

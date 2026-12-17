@@ -18,6 +18,10 @@ services:
         value: gemini-3.8-flash
       - key: GEMINI_FALLBACK_MODEL
         value: gemini-3.1-flash-lite
+      - key: GEMINI_EMBEDDING_MODEL
+        value: gemini-embedding-001
+      - key: GEMINI_EMBEDDING_DIMS
+        value: "768"
       - key: ADMIN_EMAILS
         sync: false
       - key: ESP_DEPARTMENT

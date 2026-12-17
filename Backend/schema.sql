@@ -163,6 +163,18 @@ CREATE TABLE IF NOT EXISTS qa_cache (
 );
 CREATE INDEX IF NOT EXISTS idx_qa_cache_expires ON qa_cache (expires_at);
 
+-- Cache persistant des embeddings de requêtes (évite l'appel réseau Gemini sur les requêtes répétées)
+CREATE TABLE IF NOT EXISTS query_embeddings_cache (
+    cache_key       CHAR(64) PRIMARY KEY,
+    embedding_model VARCHAR(80) NOT NULL,
+    question_norm   TEXT NOT NULL,
+    embedding       JSONB NOT NULL,
+    hit_count       INT NOT NULL DEFAULT 0,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    expires_at      TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_query_emb_cache_expires ON query_embeddings_cache (expires_at);
+
 -- Journal d'observabilité (modèle utilisé, cache, latence, sources RAG, statut)
 CREATE TABLE IF NOT EXISTS chat_logs (
     id              BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,

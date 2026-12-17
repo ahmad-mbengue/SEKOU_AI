@@ -77,10 +77,31 @@ assert_true(
     'Formatage citation précise : Titre — Page — Section'
 );
 
+$codeAndFallbackChunks = rag_chunk_with_meta(
+    "## Primitives UNIX\n\n```c\n#include <unistd.h>\nint main() { return 0; }\n```\n\nChapitre 4 : Signaux POSIX\nUn signal interrompt un processus.",
+    300,
+    50
+);
+$hasCodeAsHeading = false;
+$hasChap4Section = false;
+foreach ($codeAndFallbackChunks as $ck) {
+    if (strpos($ck['section_title'], 'include <unistd.h>') !== false) {
+        $hasCodeAsHeading = true;
+    }
+    if (strpos($ck['section_title'], 'Chapitre 4 : Signaux POSIX') !== false) {
+        $hasChap4Section = true;
+    }
+}
+assert_true(!$hasCodeAsHeading && $hasChap4Section, 'Chunking RAG P3/P4 : #include ignoré dans bloc code + secours Chapitre N');
+assert_true(
+    rag_normalize_query("  Quels cours j'ai ? \n") === "quels cours j'ai",
+    'Cache vectoriel : normalisation uniforme de requête'
+);
+
 $pdo = db();
 $expectedTables = [
     'users', 'email_codes', 'rate_limits', 'conversations', 'messages',
-    'knowledge_documents', 'knowledge_chunks', 'qa_cache', 'chat_logs',
+    'knowledge_documents', 'knowledge_chunks', 'qa_cache', 'query_embeddings_cache', 'chat_logs',
 ];
 $stTables = $pdo->query("SELECT tablename FROM pg_tables WHERE schemaname = 'public'");
 $existing = $stTables->fetchAll(PDO::FETCH_COLUMN);
@@ -121,6 +142,19 @@ try {
     sekou_cache_put($testKey, 'Genie Informatique', '2A', 'question test', 'Réponse test', ['Test Suite Syllabus 2A'], 'gemini-3.1-flash-lite');
     $hit = sekou_cache_get($testKey);
     assert_true($hit !== null && $hit['reply'] === 'Réponse test' && $hit['sources'] === ['Test Suite Syllabus 2A'], 'Cache DB : écriture et lecture');
+
+    // Cache embeddings requête roundtrip
+    $embTestQ = 'test-sekou-query-emb-' . microtime(true);
+    $embKey = hash('sha256', 'gemini-embedding-001|768|' . rag_normalize_query($embTestQ));
+    $pdo->prepare(
+        "INSERT INTO query_embeddings_cache (cache_key, embedding_model, question_norm, embedding, expires_at)
+         VALUES (?, 'gemini-embedding-001', ?, ?::jsonb, CURRENT_TIMESTAMP + INTERVAL '1 day')"
+    )->execute([$embKey, rag_normalize_query($embTestQ), json_encode([0.5, 0.5, 0.707107])]);
+    $embHit = rag_embed_query($embTestQ, ['embedding_model' => 'gemini-embedding-001', 'embedding_dims' => 768], true);
+    assert_true(
+        !empty($embHit['cached']) && count($embHit['vector']) === 3,
+        'Cache persistant query_embeddings_cache : lecture SQL sans appel API'
+    );
 
     // Log DB roundtrip
     sekou_log_chat([
