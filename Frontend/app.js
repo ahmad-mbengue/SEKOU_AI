@@ -1805,10 +1805,12 @@ async function loadDocs() {
 
       const meta = document.createElement("div");
       meta.className = "doc-card-meta";
+      const embCount = Number(doc.embedded_count ?? 0);
+      const chunkCount = Number(doc.chunk_count ?? 0);
       [
         DOC_CATEGORY_LABELS[doc.category] || doc.category,
         `${doc.department} · ${doc.level}`,
-        `${doc.chunk_count} extrait(s)`,
+        `${chunkCount} extrait(s)` + (chunkCount > 0 ? ` (${embCount} vectorisé(s))` : ""),
         doc.source_info ? `Source : ${doc.source_info}` : null,
       ].filter(Boolean).forEach((label) => {
         const b = document.createElement("span");
@@ -1887,11 +1889,25 @@ docsSearchForm?.addEventListener("submit", async (e) => {
       card.className = "doc-card";
       const title = document.createElement("div");
       title.className = "doc-card-title";
-      title.textContent = `${m.title} (extrait #${Number(m.chunk_index) + 1})`;
+      title.textContent = m.citation || `${m.title} (extrait #${Number(m.chunk_index) + 1})`;
+      const meta = document.createElement("div");
+      meta.className = "doc-card-meta";
+      const badges = [];
+      if (Number(m.vector_score || 0) > 0 && Number(m.lexical_score || 0) > 0) badges.push("Hybride (Mots-clés + Sémantique)");
+      else if (Number(m.vector_score || 0) > 0) badges.push(`Sémantique (${Math.round(Number(m.vector_score) * 100)}%)`);
+      else badges.push("Mots-clés");
+      badges.push(`Extrait #${Number(m.chunk_index) + 1}`);
+      badges.forEach((txt) => {
+        const b = document.createElement("span");
+        b.className = "doc-badge";
+        b.textContent = txt;
+        meta.appendChild(b);
+      });
       const textP = document.createElement("p");
       textP.className = "doc-card-excerpt";
       textP.textContent = m.content;
       card.appendChild(title);
+      card.appendChild(meta);
       card.appendChild(textP);
       docsSearchResults.appendChild(card);
     });

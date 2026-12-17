@@ -29,8 +29,10 @@ $dbParts = ($dbUrl !== false && $dbUrl !== '') ? parse_url($dbUrl) : [];
 return [
     'api_key'        => getenv('GEMINI_API_KEY') ?: '', 
     'allowed_origin' => getenv('ALLOWED_ORIGIN') ?: 'http://localhost:5500,http://127.0.0.1:5500', // origines frontend autorisées (séparées par des virgules)
-    'model'          => getenv('GEMINI_MODEL') ?: 'gemini-3.8-flash',   // Modèle Google AI Studio actif
-    'fallback_model' => getenv('GEMINI_FALLBACK_MODEL') ?: 'gemini-3.1-flash-lite', // Modèle de secours
+    'model'                => getenv('GEMINI_MODEL') ?: 'gemini-3.8-flash',   // Modèle Google AI Studio actif
+    'fallback_model'       => getenv('GEMINI_FALLBACK_MODEL') ?: 'gemini-3.1-flash-lite', // Modèle de secours
+    'embedding_model'      => getenv('GEMINI_EMBEDDING_MODEL') ?: 'gemini-embedding-001',   // Modèle d'embeddings RAG (rapide et fiable en français)
+    'embedding_dims'       => (int) (getenv('GEMINI_EMBEDDING_DIMS') ?: 768),             // Dimension compatible pgvector(768)
     'image_model'          => getenv('GEMINI_IMAGE_MODEL') ?: 'gemini-3.1-flash-image',   // Modèle d'image Gemini (si facturation active)
     'hf_api_key'           => getenv('HF_API_KEY') ?: '', // Clé optionnelle Hugging Face pour images photoréalistes gratuites
     'hf_image_model'       => getenv('HF_IMAGE_MODEL') ?: 'black-forest-labs/FLUX.1-schnell',

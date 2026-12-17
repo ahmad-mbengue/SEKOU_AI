@@ -72,7 +72,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
             SELECT d.id, d.title, d.category, d.department, d.level, d.source_info,
                    LEFT(d.raw_content, 180) AS excerpt,
                    CAST(d.updated_at AS timestamp(0)) AS updated_at,
-                   (SELECT COUNT(*) FROM knowledge_chunks c WHERE c.document_id = d.id) AS chunk_count
+                   (SELECT COUNT(*) FROM knowledge_chunks c WHERE c.document_id = d.id) AS chunk_count,
+                   (SELECT COUNT(*) FROM knowledge_chunks c WHERE c.document_id = d.id AND c.embedding IS NOT NULL) AS embedded_count
             FROM knowledge_documents d
             WHERE d.is_active = TRUE
             ORDER BY d.updated_at DESC, d.id DESC
@@ -208,6 +209,13 @@ if ($action === 'import_file') {
         'chunk_count'     => $created['chunk_count'],
         'extracted_chars' => mb_strlen($content),
     ], JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
+if ($action === 'reindex') {
+    $force = !empty($input['force']);
+    $res = rag_reindex_all($force);
+    echo json_encode(['ok' => true] + $res, JSON_UNESCAPED_UNICODE);
     exit;
 }
 

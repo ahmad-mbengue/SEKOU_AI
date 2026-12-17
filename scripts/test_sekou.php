@@ -65,6 +65,18 @@ assert_true(!sekou_is_cacheable('Explique le point 2', [], [['role'=>'user','con
 assert_true(sekou_is_cacheable('Combien de crédits pour valider le semestre ?', [], []), 'Cache activé pour question FAQ autonome');
 
 // 5. Base PostgreSQL : tables + RAG + Cache + Logs (dans une transaction annulée)
+$metaChunks = rag_chunk_with_meta("[Page 12]\n# Chapitre 3\n## 3.2 Transitions\nUn processus bloqué attend un événement.", 400, 50);
+assert_true(
+    !empty($metaChunks)
+    && $metaChunks[0]['page_label'] === 'Page 12'
+    && strpos($metaChunks[0]['section_title'], '3.2 Transitions') !== false,
+    'Chunking RAG : extraction métadonnées Page et Section'
+);
+assert_true(
+    rag_format_citation(['title' => 'Processus.pdf', 'page_label' => 'Page 12', 'section_title' => 'Section 3.2']) === 'Processus.pdf — Page 12 — Section 3.2',
+    'Formatage citation précise : Titre — Page — Section'
+);
+
 $pdo = db();
 $expectedTables = [
     'users', 'email_codes', 'rate_limits', 'conversations', 'messages',
@@ -94,7 +106,7 @@ try {
     $chunks = rag_chunk_text('En deuxième année Génie Informatique, le module Structures de Données couvre les arbres binaires, AVL et les graphes pondérés.');
     $pdo->prepare('INSERT INTO knowledge_chunks (document_id, chunk_index, content) VALUES (?, 0, ?)')->execute([$docId, $chunks[0]]);
 
-    $hits = rag_search('Quels chapitres sur les arbres AVL et graphes pondérés ?', 'Genie Informatique', '2A', 5);
+    $hits = rag_search('Quels chapitres sur les arbres AVL et graphes pondérés ?', 'Genie Informatique', '2A', 5, 'lexical');
     $foundDoc = false;
     foreach ($hits as $h) {
         if ((int) $h['document_id'] === $docId) {

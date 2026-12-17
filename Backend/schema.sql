@@ -114,15 +114,39 @@ CREATE INDEX IF NOT EXISTS idx_knowledge_docs_scope
     ON knowledge_documents (department, level, is_active, updated_at DESC);
 
 CREATE TABLE IF NOT EXISTS knowledge_chunks (
-    id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    document_id BIGINT NOT NULL REFERENCES knowledge_documents(id) ON DELETE CASCADE,
-    chunk_index INT NOT NULL,
-    content     TEXT NOT NULL
+    id              BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    document_id     BIGINT NOT NULL REFERENCES knowledge_documents(id) ON DELETE CASCADE,
+    chunk_index     INT NOT NULL,
+    section_title   VARCHAR(255) NOT NULL DEFAULT '',
+    page_label      VARCHAR(40) NOT NULL DEFAULT '',
+    content         TEXT NOT NULL,
+    embedding       JSONB,
+    embedding_model VARCHAR(80) NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_knowledge_chunks_doc
     ON knowledge_chunks (document_id, chunk_index);
 CREATE INDEX IF NOT EXISTS idx_knowledge_chunks_tsv
     ON knowledge_chunks USING GIN (to_tsvector('french', content));
+
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+                WHERE table_name = 'knowledge_chunks' AND column_name = 'section_title') THEN
+        ALTER TABLE knowledge_chunks ADD COLUMN section_title VARCHAR(255) NOT NULL DEFAULT '';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+                WHERE table_name = 'knowledge_chunks' AND column_name = 'page_label') THEN
+        ALTER TABLE knowledge_chunks ADD COLUMN page_label VARCHAR(40) NOT NULL DEFAULT '';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+                WHERE table_name = 'knowledge_chunks' AND column_name = 'embedding') THEN
+        ALTER TABLE knowledge_chunks ADD COLUMN embedding JSONB;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+                WHERE table_name = 'knowledge_chunks' AND column_name = 'embedding_model') THEN
+        ALTER TABLE knowledge_chunks ADD COLUMN embedding_model VARCHAR(80) NOT NULL DEFAULT '';
+    END IF;
+END $$;
 
 -- Cache des réponses FAQ (évite de repayer les mêmes questions simples)
 CREATE TABLE IF NOT EXISTS qa_cache (
