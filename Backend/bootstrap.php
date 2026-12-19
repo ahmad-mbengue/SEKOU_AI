@@ -127,7 +127,7 @@ function check_access(string $convId, int $userId): bool {
 
 // Derniers messages d'une conversation 
 function load_messages(string $conversationId, int $limit = 20): array {
-    $safeLimit = max(1, min(100, $limit));
+    $safeLimit = max(1, min(500, $limit));
     $st = db()->prepare(
         'SELECT id, role, content FROM (
             SELECT id, role, content FROM messages

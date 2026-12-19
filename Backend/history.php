@@ -14,4 +14,4 @@ if (!check_access($id, $uid)) {
     exit;
 }
 
-echo json_encode(['messages' => load_messages($id, 50)], JSON_UNESCAPED_UNICODE);
+echo json_encode(['messages' => load_messages($id, 200)], JSON_UNESCAPED_UNICODE);

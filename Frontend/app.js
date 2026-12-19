@@ -591,42 +591,15 @@ function scrollToBottom() {
   scroller.scrollTop = scroller.scrollHeight;
 }
 
-// Formatage inline sécurisé (**gras**, *italique*, `code`, [lien](url))
-function appendInlineFormatted(container, text) {
-  const regex = /(\*\*([^*]+?)\*\*|__([^_]+?)__|`([^`]+?)`|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|\*([^*\s][^*]*?[^*\s]|[^*\s])\*)/g;
-  let lastIndex = 0;
-  let match;
-  while ((match = regex.exec(text)) !== null) {
-    if (match.index > lastIndex) {
-      container.appendChild(document.createTextNode(text.slice(lastIndex, match.index)));
-    }
-    if (match[2] !== undefined || match[3] !== undefined) {
-      const strong = document.createElement("strong");
-      strong.textContent = match[2] ?? match[3];
-      container.appendChild(strong);
-    } else if (match[4] !== undefined) {
-      const code = document.createElement("code");
-      code.className = "md-code";
-      code.textContent = match[4];
-      container.appendChild(code);
-    } else if (match[5] !== undefined && match[6] !== undefined) {
-      const a = document.createElement("a");
-      a.className = "md-link";
-      a.href = match[6];
-      a.target = "_blank";
-      a.rel = "noopener noreferrer";
-      a.textContent = match[5];
-      container.appendChild(a);
-    } else if (match[7] !== undefined) {
-      const em = document.createElement("em");
-      em.textContent = match[7];
-      container.appendChild(em);
-    }
-    lastIndex = regex.lastIndex;
+function generateUUID() {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
   }
-  if (lastIndex < text.length) {
-    container.appendChild(document.createTextNode(text.slice(lastIndex)));
-  }
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    const v = c === "x" ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
 }
 
 function handleEditGeneratedImage(imgObj) {
@@ -652,175 +625,15 @@ function handleEditGeneratedImage(imgObj) {
   text.focus();
 }
 
-function renderMarkdownSegment(container, segment) {
-  const lines = String(segment || "").replace(/\r\n?/g, "\n").split("\n");
-  let i = 0;
-
-  while (i < lines.length) {
-    const line = lines[i];
-
-    // Bloc de code ```
-    const fence = line.match(/^\s*```(.*)$/);
-    if (fence) {
-      const codeLines = [];
-      i++;
-      while (i < lines.length && !/^\s*```\s*$/.test(lines[i])) {
-        codeLines.push(lines[i]);
-        i++;
-      }
-      if (i < lines.length) i++;
-      const pre = document.createElement("pre");
-      pre.className = "md-pre";
-      const code = document.createElement("code");
-      code.textContent = codeLines.join("\n");
-      pre.appendChild(code);
-      container.appendChild(pre);
-      continue;
-    }
-
-    // Ligne vide
-    if (line.trim() === "") {
-      i++;
-      continue;
-    }
-
-    // Séparateur ---
-    if (/^\s*([-*_])\1{2,}\s*$/.test(line)) {
-      const hr = document.createElement("hr");
-      hr.className = "md-hr";
-      container.appendChild(hr);
-      i++;
-      continue;
-    }
-
-    // Titres (#, ##, ###, ###1, etc.)
-    const heading = line.match(/^\s*(#{2,6}|#(?=\s))(?!#)\s*(.+)$/);
-    if (heading) {
-      const level = Math.min(6, heading[1].length);
-      const h = document.createElement("h" + level);
-      h.className = `md-h md-h${level}`;
-      appendInlineFormatted(h, heading[2].trim());
-      container.appendChild(h);
-      i++;
-      continue;
-    }
-
-    // Citations >
-    if (/^\s*>\s?/.test(line)) {
-      const quoteLines = [];
-      while (i < lines.length && /^\s*>\s?/.test(lines[i])) {
-        quoteLines.push(lines[i].replace(/^\s*>\s?/, ""));
-        i++;
-      }
-      const bq = document.createElement("blockquote");
-      bq.className = "md-quote";
-      appendInlineFormatted(bq, quoteLines.join("\n"));
-      container.appendChild(bq);
-      continue;
-    }
-
-    // Liste à puces (- / * / •)
-    if (/^\s*[-*•]\s+/.test(line)) {
-      const ul = document.createElement("ul");
-      ul.className = "md-list";
-      while (i < lines.length && /^\s*[-*•]\s+/.test(lines[i])) {
-        const li = document.createElement("li");
-        appendInlineFormatted(li, lines[i].replace(/^\s*[-*•]\s+/, ""));
-        ul.appendChild(li);
-        i++;
-      }
-      container.appendChild(ul);
-      continue;
-    }
-
-    // Liste numérotée (1. / 2) )
-    const olFirst = line.match(/^\s*(\d+)[.)]\s+(.+)$/);
-    if (olFirst) {
-      const ol = document.createElement("ol");
-      ol.className = "md-list";
-      if (Number(olFirst[1]) > 1) ol.start = Number(olFirst[1]);
-      while (i < lines.length) {
-        const m = lines[i].match(/^\s*\d+[.)]\s+(.+)$/);
-        if (!m) break;
-        const li = document.createElement("li");
-        appendInlineFormatted(li, m[1]);
-        ol.appendChild(li);
-        i++;
-      }
-      container.appendChild(ol);
-      continue;
-    }
-
-    // Paragraphe standard
-    const paraLines = [];
-    while (
-      i < lines.length &&
-      lines[i].trim() !== "" &&
-      !/^\s*(```|(?:#{2,6}|#(?=\s))(?!#)\s*\S|>\s?|[-*•]\s+|\d+[.)]\s+\S|([-*_])\1{2,}\s*$)/.test(lines[i])
-    ) {
-      paraLines.push(lines[i]);
-      i++;
-    }
-    if (paraLines.length === 0) {
-      paraLines.push(lines[i]);
-      i++;
-    }
-    const p = document.createElement("p");
-    p.className = "md-p";
-    appendInlineFormatted(p, paraLines.join("\n"));
-    container.appendChild(p);
-  }
-}
-
-// Mise en forme Markdown + widgets interactifs ([[SEKOU_CHART]], [[SEKOU_GRAPH]], [[SEKOU_RENDERED_IMAGE]])
+// Mise en forme Markdown + KaTeX + coloration syntaxique + Mermaid + widgets interactifs
 function renderFormattedText(container, content, fullMarkdown = true) {
-  container.textContent = "";
-  if (!fullMarkdown) {
-    appendInlineFormatted(container, content);
+  if (window.SekouMarkdown) {
+    window.SekouMarkdown.renderFormattedText(container, content, fullMarkdown, {
+      onEditImage: handleEditGeneratedImage,
+    });
     return;
   }
-
-  container.classList.add("msg-formatted");
-  const raw = String(content || "");
-  const widgetRegex = /\[\[SEKOU_CHART\]\]([\s\S]*?)\[\[\/SEKOU_CHART\]\]|\[\[SEKOU_GRAPH\]\]([\s\S]*?)\[\[\/SEKOU_GRAPH\]\]|\[\[SEKOU_RENDERED_IMAGE:([^|\]]+)\|([^|\]]*)\|([^\]]+)\]\]/g;
-  let lastIndex = 0;
-  let match;
-
-  while ((match = widgetRegex.exec(raw)) !== null) {
-    if (match.index > lastIndex) {
-      const before = raw.slice(lastIndex, match.index).trim();
-      if (before) renderMarkdownSegment(container, before);
-    }
-
-    if (match[1] !== undefined && window.SekouVisuals) {
-      try {
-        const spec = JSON.parse(match[1].trim());
-        container.appendChild(window.SekouVisuals.createChartCard(spec));
-      } catch {
-        renderMarkdownSegment(container, match[1]);
-      }
-    } else if (match[2] !== undefined && window.SekouVisuals) {
-      try {
-        const spec = JSON.parse(match[2].trim());
-        container.appendChild(window.SekouVisuals.createMathGraphCard(spec));
-      } catch {
-        renderMarkdownSegment(container, match[2]);
-      }
-    } else if (match[3] !== undefined && window.SekouVisuals) {
-      container.appendChild(window.SekouVisuals.createImageCard({
-        mime: match[3],
-        prompt: match[4],
-        data: match[5],
-        name: "image_sekou.png",
-      }, handleEditGeneratedImage));
-    }
-    lastIndex = widgetRegex.lastIndex;
-  }
-
-  if (lastIndex < raw.length) {
-    const rest = raw.slice(lastIndex).trim();
-    if (rest) renderMarkdownSegment(container, rest);
-  }
+  container.textContent = String(content || "");
 }
 
 // icônes SVG pour les actions sous les bulles (Copier, Partager, Modifier)
@@ -1095,14 +908,19 @@ function showWelcome() {
   chat.appendChild(welcomeEl);
 }
 
-// Nettoyage du texte avant lecture vocale (supprime blocs visuels, *, virgules, parenthèses, markdown, liens, emojis)
+// Nettoyage du texte avant lecture vocale (supprime blocs visuels, diagrammes, LaTeX, markdown, liens, emojis)
 function cleanTextForSpeech(t) {
   return String(t || "")
     .replace(/\[\[SEKOU_CHART\]\][\s\S]*?\[\[\/SEKOU_CHART\]\]/g, " ")
     .replace(/\[\[SEKOU_GRAPH\]\][\s\S]*?\[\[\/SEKOU_GRAPH\]\]/g, " ")
+    .replace(/\[\[SEKOU_DIAGRAM\]\][\s\S]*?\[\[\/SEKOU_DIAGRAM\]\]/g, " ")
+    .replace(/```mermaid[\s\S]*?```/gi, " ")
     .replace(/\[\[SEKOU_RENDERED_IMAGE:[^\]]+\]\]/g, " ")
     .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
     .replace(/https?:\/\/\S+/gi, "")
+    .replace(/\$\$[\s\S]*?\$\$/g, " ")
+    .replace(/\\\[[\s\S]*?\\\]/g, " ")
+    .replace(/\\\(|\\\)|\$+/g, " ")
     .replace(/[*#`_~>|•◦▪—–"«»()\[\]{}\/\\]/g, " ")
     .replace(/,(?!\d)|(?<!\d),/g, " ")
     .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, "")
@@ -1142,7 +960,7 @@ async function loadHistory() {
   try {
     const r = await api(`/history.php?conversation_id=${conversationId}`);
     if (r.status === 404) {
-      setConversation(crypto.randomUUID());
+      setConversation(generateUUID());
       return;
     }
     const data = await r.json();
@@ -1243,7 +1061,7 @@ function newChat() {
   if (!user) return;
   if (busy || activeGeneration) abortActiveGeneration(false);
   if ("speechSynthesis" in window) speechSynthesis.cancel();
-  setConversation(crypto.randomUUID());
+  setConversation(generateUUID());
   setBusy(false);
   showWelcome();
   if (!isDesktop()) closeSidebar();
@@ -1277,7 +1095,7 @@ async function init() {
   if (popoverBadge) popoverBadge.textContent = `ESP Dakar · ${deptLabel}`;
 
   const hashMatch = location.hash.match(/^#chat=([a-zA-Z0-9-]{8,36})$/);
-  const initialId = hashMatch ? hashMatch[1] : (localStorage.getItem("conversationId:" + user.id) || crypto.randomUUID());
+  const initialId = hashMatch ? hashMatch[1] : (localStorage.getItem("conversationId:" + user.id) || generateUUID());
   setConversation(initialId);
   await loadHistory();
   refreshList();

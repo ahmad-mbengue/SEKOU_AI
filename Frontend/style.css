@@ -818,3 +818,97 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
 }
 .math-tool-btn svg { width: 15px; height: 15px; }
 .math-tool-btn:hover { background: var(--surface-hover); }
+
+/* ===== KaTeX, Code Blocks, Tables & Diagrammes Mermaid ===== */
+.md-math-inline { display: inline-block; max-width: 100%; vertical-align: middle; overflow-x: auto; }
+.md-math-block {
+  margin: 6px 0; padding: 10px 14px; border-radius: 12px;
+  background: var(--panel); border: 1px solid var(--line);
+  overflow-x: auto; text-align: center;
+}
+.md-math-block .katex-display { margin: 0; }
+.md-math-fallback, .md-math-fallback-block {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  color: var(--gold);
+}
+
+.md-code-wrap {
+  border-radius: 14px; overflow: hidden;
+  border: 1px solid var(--line); background: var(--panel);
+}
+.md-code-bar {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 6px 12px; background: var(--surface); border-bottom: 1px solid var(--line);
+  font-size: .78rem; color: var(--muted);
+}
+.md-code-lang { text-transform: uppercase; letter-spacing: .04em; font-weight: 600; }
+.md-code-copy {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 3px 9px; border: 1px solid var(--line); border-radius: 8px;
+  background: transparent; color: var(--text); font-size: .76rem;
+}
+.md-code-copy:hover { background: var(--surface-hover); }
+.md-code-copy.copied { color: var(--gold); border-color: var(--gold); }
+.md-code-copy svg { width: 13px; height: 13px; }
+.md-code-wrap .md-pre { border: 0; border-radius: 0; margin: 0; background: transparent; color: var(--text); }
+.md-code-wrap .hljs { background: transparent; padding: 0; color: var(--text); }
+
+.md-table-wrap {
+  width: 100%; overflow-x: auto;
+  border-radius: 12px; border: 1px solid var(--line); background: var(--panel);
+}
+.md-table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+.md-table th, .md-table td {
+  padding: 9px 12px; border-bottom: 1px solid var(--line);
+  border-right: 1px solid var(--line); vertical-align: top;
+}
+.md-table th:last-child, .md-table td:last-child { border-right: 0; }
+.md-table tbody tr:last-child td { border-bottom: 0; }
+.md-table th { background: var(--surface); font-weight: 600; color: var(--text); }
+.md-table tbody tr:nth-child(even) { background: rgba(255, 255, 255, .02); }
+
+.mermaid-card { width: min(760px, 100%); }
+.mermaid-act-pill {
+  padding: 4px 10px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--surface); color: var(--text); font-size: .78rem; font-weight: 500;
+}
+.mermaid-act-pill:hover { background: var(--surface-hover); }
+.mermaid-stage {
+  width: 100%; overflow-x: auto; padding: 12px; border-radius: 12px;
+  background: var(--surface); border: 1px solid var(--line);
+  display: flex; justify-content: center; align-items: center; min-height: 80px;
+}
+.mermaid-stage svg { display: block; max-width: 100%; height: auto; }
+.mermaid-source { margin-top: 4px; max-height: 280px; overflow: auto; }
+.mermaid-fallback {
+  padding: 10px 12px; border-radius: 10px;
+  background: rgba(244, 182, 63, .1); border: 1px solid rgba(244, 182, 63, .35);
+  color: var(--text); font-size: .85rem;
+}
+.mermaid-lightbox {
+  position: fixed; inset: 0; z-index: 200;
+  display: flex; align-items: center; justify-content: center; padding: 16px;
+  background: rgba(0, 0, 0, .78); backdrop-filter: blur(4px);
+}
+.mermaid-lb-panel {
+  width: min(94vw, 1140px); height: min(88vh, 820px);
+  display: flex; flex-direction: column; overflow: hidden;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 18px;
+}
+.mermaid-lb-bar {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 12px 16px; border-bottom: 1px solid var(--line);
+}
+.mermaid-lb-actions { display: flex; gap: 6px; }
+.mermaid-lb-viewport {
+  flex: 1; overflow: auto; padding: 24px;
+  display: flex; align-items: flex-start; justify-content: center;
+  background: var(--panel);
+}
+.mermaid-lb-stage {
+  transform-origin: top center; transition: transform .12s ease;
+}
+
+@media (prefers-color-scheme: light) {
+  .md-table tbody tr:nth-child(even) { background: rgba(15, 23, 42, .025); }
+}

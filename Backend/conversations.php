@@ -36,8 +36,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             fail(400, 'Identifiant de message invalide.');
         }
         if (check_access($convId, $uid)) {
-            $st = db()->prepare('DELETE FROM messages WHERE conversation_id = ? AND id >= ?');
+            $pdo = db();
+            $st = $pdo->prepare('DELETE FROM messages WHERE conversation_id = ? AND id >= ?');
             $st->execute([$convId, $fromId]);
+            try {
+                $pdo->prepare(
+                    "UPDATE conversations
+                     SET pending_question = '',
+                         pending_options = '[]'::jsonb,
+                         summary = CASE WHEN summary_up_to_msg_id >= ? THEN '' ELSE summary END,
+                         summary_up_to_msg_id = CASE WHEN summary_up_to_msg_id >= ? THEN 0 ELSE summary_up_to_msg_id END,
+                         active_topic = CASE WHEN summary_up_to_msg_id >= ? THEN '' ELSE active_topic END,
+                         key_facts = CASE WHEN summary_up_to_msg_id >= ? THEN '[]'::jsonb ELSE key_facts END
+                     WHERE id = ? AND user_id = ?"
+                )->execute([$fromId, $fromId, $fromId, $fromId, $convId, $uid]);
+            } catch (Throwable $e) {
+                error_log('Conversation truncate state reset ignored: ' . $e->getMessage());
+            }
         }
         echo json_encode(['ok' => true], JSON_UNESCAPED_UNICODE);
         exit;

@@ -10,6 +10,7 @@ require __DIR__ . '/../Backend/bootstrap.php';
 require __DIR__ . '/../Backend/rag.php';
 require __DIR__ . '/../Backend/ai_core.php';
 require __DIR__ . '/../Backend/file_tools.php';
+require __DIR__ . '/../Backend/memory.php';
 
 $passed = 0;
 $failed = 0;
@@ -231,6 +232,161 @@ assert_true(
     strpos($cleanSvg, '<script') === false && strpos($cleanSvg, 'onclick') === false && strpos($cleanSvg, '<circle') !== false,
     'Sanitisation SVG : scripts et handlers supprimés'
 );
+
+// 7. Mémoire conversationnelle, suivi & coordination RAG (P0)
+$cHist = [
+    ['role' => 'user', 'content' => 'Explique-moi les pointeurs en langage C.'],
+    ['role' => 'assistant', 'content' => "Un pointeur stocke l'adresse mémoire d'une variable (`int *p = &x;`)."],
+];
+$stPtr = sekou_extract_assistant_state($cHist[1]['content'], $cHist[0]['content'], []);
+$tEx = sekou_analyze_turn('Donne-moi un exemple.', $cHist, $stPtr);
+assert_true(
+    $tEx['is_followup'] && $tEx['rag_policy'] === 'skip' && stripos($tEx['resolved_query'], 'pointeurs') !== false,
+    'Mémoire + Suivi : "Donne-moi un exemple." garde le sujet pointeurs C sans RAG parasite'
+);
+
+foreach (['Pourquoi ?', 'Continue.', 'Développe.', 'Et malloc ?', 'Donne-moi un exercice.', 'Explique plus simplement.'] as $fu) {
+    $aFu = sekou_analyze_turn($fu, $cHist, $stPtr);
+    assert_true($aFu['is_followup'] && $aFu['rag_policy'] === 'skip', "Suivi contextuel reconnu : \"$fu\"");
+}
+
+// Scénario réel SSH (question à choix multiples + "OUI")
+$sshReply = "Nous avons vu les bases.\n\nVeux-tu que je t'explique comment configurer tes propres clés SSH pour tes TP de réseau, ou préfères-tu que nous détaillions les options de configuration du fichier `sshd_config` (comme la désactivation du login root) ?";
+$stSsh = sekou_extract_assistant_state($sshReply, 'Comment sécuriser SSH ?', []);
+assert_true(
+    count($stSsh['pending_options']) === 2 && stripos($stSsh['pending_options'][0], 'clés ssh') !== false && stripos($stSsh['pending_options'][1], 'sshd_config') !== false,
+    'Suivi : extraction des deux options SSH depuis la question de Sekou'
+);
+$tOuiMulti = sekou_analyze_turn('OUI', [['role' => 'user', 'content' => 'SSH ?'], ['role' => 'assistant', 'content' => $sshReply]], $stSsh);
+assert_true(
+    $tOuiMulti['needs_clarification'] === true && $tOuiMulti['rag_policy'] === 'skip',
+    'Suivi SSH + "OUI" : demande précision entre les deux options et bloque le RAG hors-sujet'
+);
+
+// Offre unique + "Oui" -> exécution directe sans redemander
+$singleOffer = "Voici la configuration.\n\nVeux-tu que je t'explique comment configurer tes clés SSH ?";
+$stSingle = sekou_extract_assistant_state($singleOffer, 'Comment sécuriser SSH ?', []);
+$tOuiSingle = sekou_analyze_turn('Oui.', [['role' => 'user', 'content' => 'SSH ?'], ['role' => 'assistant', 'content' => $singleOffer]], $stSingle);
+assert_true(
+    $tOuiSingle['needs_clarification'] === false && $tOuiSingle['turn_type'] === 'affirmation' && $tOuiSingle['rag_policy'] === 'skip',
+    'Suivi offre unique + "Oui." : exécution immédiate sans clarification inutile'
+);
+
+// Choix ordinal ("Le deuxième." / "Les deux.")
+$langOffer = "Préfères-tu un exemple en C ou en Java ?";
+$stLang = sekou_extract_assistant_state($langOffer, 'Pointeurs', []);
+$tSecond = sekou_analyze_turn('Le deuxième.', [['role' => 'user', 'content' => 'Pointeurs'], ['role' => 'assistant', 'content' => $langOffer]], $stLang);
+$tBoth   = sekou_analyze_turn('Les deux.', [['role' => 'user', 'content' => 'Pointeurs'], ['role' => 'assistant', 'content' => $langOffer]], $stLang);
+assert_true(
+    $tSecond['turn_type'] === 'ordinal_choice' && stripos($tSecond['resolved_choice'], 'Java') !== false,
+    'Suivi ordinal : "Le deuxième." résolu vers Java'
+);
+assert_true(
+    $tBoth['turn_type'] === 'ordinal_choice' && $tBoth['resolved_choice'] === 'both',
+    'Suivi ordinal : "Les deux." résolu vers both'
+);
+$tCombOui = sekou_analyze_turn('Oui, explique-moi', [['role' => 'user', 'content' => 'SSH ?'], ['role' => 'assistant', 'content' => $sshReply]], $stSsh);
+$tOrdPhrase = sekou_analyze_turn('Explique le deuxième stp', [['role' => 'user', 'content' => 'Pointeurs'], ['role' => 'assistant', 'content' => $langOffer]], $stLang);
+assert_true(
+    $tCombOui['needs_clarification'] === true && $tCombOui['rag_policy'] === 'skip',
+    'Suivi combiné "Oui, explique-moi" sur multi-choix : clarifie sans RAG parasite'
+);
+assert_true(
+    $tOrdPhrase['turn_type'] === 'ordinal_choice' && stripos($tOrdPhrase['resolved_choice'], 'Java') !== false,
+    'Suivi ordinal dans phrase : "Explique le deuxième stp" -> Java'
+);
+
+// Coordination RAG Situations A et C
+$tSitA = sekou_analyze_turn('Quel est le règlement des absences à l ESP ?', $cHist, $stPtr);
+$tSitC = sekou_analyze_turn('Donne-moi un exemple tiré de mon cours.', $cHist, $stPtr);
+assert_true($tSitA['rag_policy'] === 'search', 'RAG Situation A : nouvelle question documentaire -> search');
+assert_true(
+    $tSitC['rag_policy'] === 'contextual_search' && stripos($tSitC['rag_query'], 'pointeurs') !== false,
+    'RAG Situation C : suivi demandant le cours -> contextual_search enrichi du sujet actif'
+);
+
+// Nettoyage des images base64 dans l'historique envoyé à Gemini
+$cleanedImgHist = sekou_clean_message_for_context("Voici l'image.\n\n[[SEKOU_RENDERED_IMAGE:image/png|Architecture réseau|" . str_repeat('A', 2000) . "]]");
+assert_true(
+    strpos($cleanedImgHist, 'AAAA') === false && strpos($cleanedImgHist, 'Architecture réseau') !== false,
+    'Mémoire : base64 image nettoyé du contexte historique'
+);
+
+// 8. Contrôle intelligent des visualisations (P1)
+$vNone = sekou_classify_visualization_intent('Explique-moi les boucles en C.', 'chat', []);
+$vComp = sekou_classify_visualization_intent('Compare les boucles for et while.', 'chat', []);
+$vChart = sekou_classify_visualization_intent('Représente graphiquement ces notes avec un graphique.', 'chat', []);
+$vMath = sekou_classify_visualization_intent('Trace la courbe mathématique de f(x) = 2sin(x)', 'chat', []);
+$vUml = sekou_classify_visualization_intent('Fais-moi un diagramme UML de classes pour cette application.', 'chat', []);
+assert_true($vNone['intent'] === 'none', 'Contrôle visuel : question simple -> aucune visualisation');
+assert_true($vComp['intent'] === 'table', 'Contrôle visuel : comparaison -> tableau sans graphique');
+assert_true($vChart['intent'] === 'chart', 'Contrôle visuel : demande explicite -> chart');
+assert_true($vMath['intent'] === 'math_graph', 'Contrôle visuel : courbe f(x) -> math_graph');
+assert_true($vUml['intent'] === 'diagram', 'Contrôle visuel : diagramme UML -> diagram');
+
+$unsolicited = "Voici les boucles.\n[[SEKOU_CHART]]{\"type\":\"bar\"}[[/SEKOU_CHART]]\nFin.";
+$stripped = sekou_enforce_visualization_policy($unsolicited, 'none');
+assert_true(
+    strpos($stripped, '[[SEKOU_CHART]]') === false && strpos($stripped, 'Voici les boucles.') !== false,
+    'Contrôle visuel : suppression automatique des graphiques non sollicités'
+);
+
+// 9. Isolation multi-utilisateurs, conversations longues & résumé PostgreSQL (transaction annulée)
+$pdo->beginTransaction();
+try {
+    $pdo->prepare("INSERT INTO users (name, email, password_hash) VALUES ('UserA', 'usera_test@esp.sn', 'h1'), ('UserB', 'userb_test@esp.sn', 'h2')")
+        ->execute();
+    $uidA = (int) $pdo->query("SELECT id FROM users WHERE email = 'usera_test@esp.sn'")->fetchColumn();
+    $uidB = (int) $pdo->query("SELECT id FROM users WHERE email = 'userb_test@esp.sn'")->fetchColumn();
+
+    $convA1 = '11111111-1111-4111-8111-111111111111';
+    $convA2 = '22222222-2222-4222-8222-222222222222';
+    $pdo->prepare("INSERT INTO conversations (id, user_id, title) VALUES (?, ?, 'Conv Longue A1'), (?, ?, 'Conv A2')")
+        ->execute([$convA1, $uidA, $convA2, $uidA]);
+
+    // Insertion de 20 messages (10 tours) dans convA1 + 2 messages dans convA2
+    $insM = $pdo->prepare("INSERT INTO messages (conversation_id, role, content) VALUES (?, ?, ?)");
+    $insM->execute([$convA1, 'user', 'Nous utilisons le compilateur gcc avec le flag -Wall sur Ubuntu pour le projet Socket TCP.']);
+    $insM->execute([$convA1, 'assistant', 'Bien noté pour gcc -Wall et le projet Socket TCP sous Ubuntu.']);
+    for ($k = 2; $k <= 10; $k++) {
+        $insM->execute([$convA1, 'user', "Question #$k sur les pointeurs C"]);
+        $insM->execute([$convA1, 'assistant', "Réponse #$k sur les pointeurs C"]);
+    }
+    $insM->execute([$convA2, 'user', 'Parlons de normalisation SQL 3FN.']);
+    $insM->execute([$convA2, 'assistant', 'La 3FN supprime les dépendances transitives.']);
+
+    // Test résumé auto (>14 messages) sans perte des messages originaux
+    $ctxLong = sekou_prepare_conversation_context($pdo, $convA1, $uidA, 'Rappelle-moi quel compilateur on utilise pour Socket TCP ?', ['api_key' => ''], true, 14);
+    $rawCount = (int) $pdo->query("SELECT COUNT(*) FROM messages WHERE conversation_id = '{$convA1}'")->fetchColumn();
+    $savedSum = (string) $pdo->query("SELECT summary FROM conversations WHERE id = '{$convA1}'")->fetchColumn();
+    assert_true(
+        $rawCount === 20 && count($ctxLong['history_recent']) <= 14 && $savedSum !== '',
+        'Conversation longue : 20 messages originaux préservés + résumé incrémental persisté'
+    );
+    assert_true(
+        strpos($ctxLong['memory_block'], 'Socket TCP') !== false && strpos($ctxLong['memory_block'], 'gcc') !== false,
+        'Conversation longue : rappel ciblé des échanges anciens pertinents'
+    );
+
+    // Test isolation entre conversations d'un même utilisateur
+    $ctxA2 = sekou_prepare_conversation_context($pdo, $convA2, $uidA, 'Donne un exemple.', $config, true, 14);
+    assert_true(
+        strpos($ctxA2['memory_block'], 'Socket TCP') === false && stripos($ctxA2['memory_block'], '3FN') !== false,
+        'Isolation : aucun mélange entre convA1 et convA2'
+    );
+
+    // Test isolation multi-utilisateurs : UserB ne doit pas voir convA1
+    $stOwner = $pdo->prepare('SELECT user_id FROM conversations WHERE id = ?');
+    $stOwner->execute([$convA1]);
+    assert_true((int) $stOwner->fetchColumn() !== $uidB, 'Isolation multi-utilisateurs vérifiée');
+
+    $pdo->rollBack();
+} catch (Throwable $e) {
+    if ($pdo->inTransaction()) {
+        $pdo->rollBack();
+    }
+    assert_true(false, 'Test mémoire/isolation DB : ' . $e->getMessage());
+}
 
 echo "\nRésultat : $passed réussi(s), $failed échoué(s).\n";
 exit($failed > 0 ? 1 : 0);

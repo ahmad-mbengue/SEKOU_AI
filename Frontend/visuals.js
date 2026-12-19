@@ -900,7 +900,295 @@
     return card;
   }
 
-  // ===== 4. Carte image générée (PNG / JPEG / SVG exportable en PNG) =====
+  // ===== 4. Diagrammes techniques Mermaid.js (UML, Architecture, Organigrammes, ER) =====
+  let mermaidSeq = 0;
+
+  function sanitizeMermaidCode(rawCode) {
+    let s = String(rawCode || "").replace(/\r\n?/g, "\n").trim();
+    // Retire d'éventuelles balises ```mermaid imbriquées
+    s = s.replace(/^```(?:mermaid)?\s*\n?/i, "").replace(/\n?```\s*$/i, "").trim();
+    // Retire tout HTML dangereux (<script>, event handlers)
+    s = s.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "");
+    s = s.replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "");
+    // Répare les labels non cités contenant des parenthèses dans des nœuds flowchart A[Label (Info)]
+    if (/^(?:flowchart|graph)\b/im.test(s)) {
+      s = s.replace(/(\b[A-Za-z0-9_-]+\s*)\[([^\]"\n]*\([^\]"\n]*\)[^\]"\n]*)\]/g, '$1["$2"]');
+    }
+    return s;
+  }
+
+  function detectMermaidTitle(code) {
+    const first = (String(code || "").trim().split("\n")[0] || "").toLowerCase();
+    if (first.startsWith("classdiagram")) return "Diagramme de classes UML";
+    if (first.startsWith("sequencediagram")) return "Diagramme de séquence UML";
+    if (first.startsWith("statediagram")) return "Diagramme d'états";
+    if (first.startsWith("erdiagram")) return "Diagramme Entité-Association";
+    if (first.startsWith("gantt")) return "Diagramme de Gantt";
+    if (first.startsWith("mindmap")) return "Carte mentale";
+    if (first.startsWith("gitgraph")) return "Graphe Git";
+    if (first.startsWith("flowchart") || first.startsWith("graph")) return "Diagramme technique / Organigramme";
+    return "Diagramme technique";
+  }
+
+  function ensureMermaidInitialized() {
+    if (!window.mermaid || typeof window.mermaid.initialize !== "function") return false;
+    const dark = isDarkMode();
+    window.mermaid.initialize({
+      startOnLoad: false,
+      securityLevel: "strict",
+      theme: dark ? "dark" : "default",
+      flowchart: { htmlLabels: false, curve: "basis", padding: 14 },
+      sequence: { actorMargin: 45, messageMargin: 32, mirrorActors: false },
+      themeVariables: dark
+        ? {
+            background: "#12141c",
+            primaryColor: "#1f2b5c",
+            primaryTextColor: "#ececf1",
+            primaryBorderColor: "#4f8df9",
+            lineColor: "#8b98b8",
+            secondaryColor: "#1a1d28",
+            tertiaryColor: "#161822",
+          }
+        : undefined,
+    });
+    return true;
+  }
+
+  function openMermaidLightbox(svgMarkup, title) {
+    const backdrop = document.createElement("div");
+    backdrop.className = "mermaid-lightbox";
+    backdrop.setAttribute("role", "dialog");
+    backdrop.setAttribute("aria-modal", "true");
+
+    const panel = document.createElement("div");
+    panel.className = "mermaid-lb-panel";
+
+    const bar = document.createElement("div");
+    bar.className = "mermaid-lb-bar";
+    const ttl = document.createElement("span");
+    ttl.className = "viz-title";
+    ttl.textContent = title || "Diagramme";
+
+    let zoom = 1;
+    const controls = document.createElement("div");
+    controls.className = "mermaid-lb-actions";
+
+    const mkBtn = (label, handler) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "math-tool-btn";
+      b.textContent = label;
+      b.addEventListener("click", handler);
+      return b;
+    };
+
+    const viewport = document.createElement("div");
+    viewport.className = "mermaid-lb-viewport";
+    const stage = document.createElement("div");
+    stage.className = "mermaid-lb-stage";
+    stage.innerHTML = svgMarkup;
+    const lbSvg = stage.querySelector("svg");
+    if (lbSvg && lbSvg.id) {
+      const oldId = lbSvg.id;
+      const newId = "lb-" + oldId;
+      stage.innerHTML = svgMarkup.split(oldId).join(newId);
+    }
+    viewport.appendChild(stage);
+
+    const applyZoom = () => {
+      stage.style.transform = `scale(${zoom})`;
+    };
+
+    const btnOut = mkBtn("−", () => { zoom = Math.max(0.4, Number((zoom - 0.2).toFixed(2))); applyZoom(); });
+    const btnReset = mkBtn("1:1", () => { zoom = 1; applyZoom(); });
+    const btnIn = mkBtn("+", () => { zoom = Math.min(3, Number((zoom + 0.2).toFixed(2))); applyZoom(); });
+    const btnClose = mkBtn("×", () => close());
+    btnClose.setAttribute("aria-label", "Fermer l'aperçu");
+
+    controls.append(btnOut, btnReset, btnIn, btnClose);
+    bar.append(ttl, controls);
+    panel.append(bar, viewport);
+    backdrop.appendChild(panel);
+    document.body.appendChild(backdrop);
+
+    const onKey = (ev) => { if (ev.key === "Escape") close(); };
+    function close() {
+      document.removeEventListener("keydown", onKey);
+      backdrop.remove();
+    }
+    document.addEventListener("keydown", onKey);
+    backdrop.addEventListener("click", (ev) => { if (ev.target === backdrop) close(); });
+  }
+
+  function exportSvgAsPng(svgEl, filename) {
+    if (!svgEl) return;
+    const rect = svgEl.getBoundingClientRect();
+    const vb = svgEl.viewBox?.baseVal;
+    let bboxW = 0, bboxH = 0;
+    try {
+      if (typeof svgEl.getBBox === "function") {
+        const bb = svgEl.getBBox();
+        bboxW = bb.width || 0;
+        bboxH = bb.height || 0;
+      }
+    } catch {}
+    const w = Math.max(600, Math.round((vb && vb.width) || bboxW || rect.width || 800));
+    const h = Math.max(320, Math.round((vb && vb.height) || bboxH || rect.height || 500));
+    const clone = svgEl.cloneNode(true);
+    clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+    clone.setAttribute("width", String(w));
+    clone.setAttribute("height", String(h));
+    clone.style.maxWidth = "none";
+
+    const xml = new XMLSerializer().serializeToString(clone);
+    const svgBlob = new Blob([xml], { type: "image/svg+xml;charset=utf-8" });
+    const url = URL.createObjectURL(svgBlob);
+    const img = new Image();
+    img.onload = () => {
+      const scale = 2;
+      const canvas = document.createElement("canvas");
+      canvas.width = w * scale;
+      canvas.height = h * scale;
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = themePalette().bg;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      URL.revokeObjectURL(url);
+      downloadDataUrl(canvas.toDataURL("image/png"), filename || "diagramme_sekou.png");
+    };
+    img.onerror = () => URL.revokeObjectURL(url);
+    img.src = url;
+  }
+
+  function createMermaidCard(rawCode) {
+    const cleanCode = sanitizeMermaidCode(rawCode);
+    const title = detectMermaidTitle(cleanCode);
+
+    const card = document.createElement("div");
+    card.className = "viz-card mermaid-card";
+
+    const head = document.createElement("div");
+    head.className = "viz-head";
+    const titles = document.createElement("div");
+    const hTitle = document.createElement("div");
+    hTitle.className = "viz-title";
+    hTitle.textContent = title;
+    const hSub = document.createElement("div");
+    hSub.className = "viz-subtitle";
+    hSub.textContent = "Mermaid · interactif";
+    titles.append(hTitle, hSub);
+
+    const actions = document.createElement("div");
+    actions.className = "viz-head-actions";
+
+    const expandBtn = document.createElement("button");
+    expandBtn.type = "button";
+    expandBtn.className = "mermaid-act-pill";
+    expandBtn.textContent = "Agrandir";
+    expandBtn.hidden = true;
+
+    const codeBtn = document.createElement("button");
+    codeBtn.type = "button";
+    codeBtn.className = "mermaid-act-pill";
+    codeBtn.textContent = "Code";
+
+    const svgBtn = document.createElement("button");
+    svgBtn.type = "button";
+    svgBtn.className = "mermaid-act-pill";
+    svgBtn.textContent = "SVG";
+    svgBtn.hidden = true;
+
+    const pngBtn = document.createElement("button");
+    pngBtn.type = "button";
+    pngBtn.className = "mermaid-act-pill";
+    pngBtn.textContent = "PNG";
+    pngBtn.hidden = true;
+
+    actions.append(expandBtn, codeBtn, svgBtn, pngBtn);
+    head.append(titles, actions);
+    card.appendChild(head);
+
+    const stage = document.createElement("div");
+    stage.className = "mermaid-stage";
+    stage.textContent = "Rendu du diagramme en cours…";
+    card.appendChild(stage);
+
+    const sourceBox = document.createElement("pre");
+    sourceBox.className = "md-pre mermaid-source";
+    sourceBox.hidden = true;
+    const sourceCode = document.createElement("code");
+    sourceCode.textContent = cleanCode;
+    sourceBox.appendChild(sourceCode);
+    card.appendChild(sourceBox);
+
+    codeBtn.addEventListener("click", () => {
+      sourceBox.hidden = !sourceBox.hidden;
+      codeBtn.textContent = sourceBox.hidden ? "Code" : "Masquer";
+    });
+
+    const showFallback = (reason) => {
+      stage.textContent = "";
+      stage.className = "mermaid-fallback";
+      const msg = document.createElement("div");
+      msg.className = "mermaid-fallback-msg";
+      msg.textContent = reason || "Aperçu graphique indisponible ; le code source du diagramme reste consultable ci-dessous.";
+      stage.appendChild(msg);
+      sourceBox.hidden = false;
+      codeBtn.hidden = true;
+    };
+
+    if (!cleanCode) {
+      showFallback("Diagramme vide.");
+      return card;
+    }
+
+    const renderId = `sekou-mermaid-${++mermaidSeq}-${Date.now()}`;
+    const runRender = async () => {
+      if (!ensureMermaidInitialized()) {
+        showFallback("Moteur Mermaid indisponible hors-ligne : code source affiché.");
+        return;
+      }
+      try {
+        if (typeof window.mermaid.parse === "function") {
+          await window.mermaid.parse(cleanCode);
+        }
+        const res = await window.mermaid.render(renderId, cleanCode);
+        const svgMarkup = res && res.svg ? String(res.svg) : "";
+        if (!svgMarkup || /Syntax error in text/i.test(svgMarkup)) {
+          throw new Error("Syntaxe Mermaid invalide");
+        }
+        stage.textContent = "";
+        stage.innerHTML = svgMarkup;
+        const svgEl = stage.querySelector("svg");
+        if (svgEl) {
+          svgEl.style.maxWidth = "100%";
+          svgEl.style.height = "auto";
+          svgEl.removeAttribute("height");
+        }
+        expandBtn.hidden = false;
+        svgBtn.hidden = false;
+        pngBtn.hidden = false;
+        expandBtn.addEventListener("click", () => openMermaidLightbox(stage.innerHTML, title));
+        svgBtn.addEventListener("click", () => {
+          const blob = new Blob([stage.innerHTML], { type: "image/svg+xml;charset=utf-8" });
+          const u = URL.createObjectURL(blob);
+          downloadDataUrl(u, "diagramme_sekou.svg");
+          setTimeout(() => URL.revokeObjectURL(u), 1000);
+        });
+        pngBtn.addEventListener("click", () => exportSvgAsPng(stage.querySelector("svg"), "diagramme_sekou.png"));
+      } catch {
+        // Nettoie d'éventuels conteneurs d'erreur injectés par Mermaid dans document.body
+        const errNode = document.getElementById("d" + renderId) || document.getElementById(renderId);
+        if (errNode) errNode.remove();
+        showFallback("Syntaxe Mermaid non reconnue automatiquement. Consulte le code structuré ci-dessous :");
+      }
+    };
+
+    runRender();
+    return card;
+  }
+
+  // ===== 5. Carte image générée (PNG / JPEG / SVG exportable en PNG) =====
   function createImageCard(imgObj, onEditRequest) {
     const card = document.createElement("div");
     card.className = "gen-image-card";
@@ -955,6 +1243,8 @@
     compileMathExpr,
     createChartCard,
     createMathGraphCard,
+    createMermaidCard,
+    sanitizeMermaidCode,
     createImageCard,
   };
 })();

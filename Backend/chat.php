@@ -3,6 +3,7 @@ require __DIR__ . '/bootstrap.php';
 require __DIR__ . '/rag.php';
 require __DIR__ . '/ai_core.php';
 require __DIR__ . '/file_tools.php';
+require __DIR__ . '/memory.php';
 
 $startedAt = microtime(true);
 
@@ -73,10 +74,22 @@ if (empty($currentParts)) {
     fail(400, 'Aucun contenu ou fichier valide à envoyer.');
 }
 
-// Recherche hybride dans la base documentaire ESP Dakar / Génie Informatique (RAG)
+// Mémoire conversationnelle & résolution des suivis AVANT le RAG (évite les changements de sujet hors contexte)
+$pdo       = db();
+$exists    = check_access($convId, $uid);
+$memoryCtx = sekou_prepare_conversation_context($pdo, $convId, $uid, $message, $config, $exists, 14);
+$history   = $memoryCtx['history_all'];
+$turnAnalysis = $memoryCtx['turn_analysis'];
+$vizPolicy    = sekou_classify_visualization_intent($message, $mode, $turnAnalysis);
+
+// Recherche hybride dans la base documentaire ESP Dakar / Génie Informatique (coordonnée avec le suivi)
 $department   = $user['department'] ?? ($config['esp_department'] ?? 'Genie Informatique');
 $level        = $user['level'] ?? ($config['esp_level'] ?? '2A');
-$ragHits      = $message !== '' ? rag_search($message, $department, $level, 5) : [];
+$ragPolicy    = $turnAnalysis['rag_policy'] ?? 'search';
+$ragQuery     = trim((string) ($turnAnalysis['rag_query'] ?? $message));
+$ragHits      = ($message !== '' && $ragPolicy !== 'skip' && $ragQuery !== '')
+    ? rag_search($ragQuery, $department, $level, 5)
+    : [];
 $ragSources   = [];
 $ragCitations = [];
 $ragContext   = '';
@@ -114,10 +127,6 @@ if (!empty($ragHits)) {
         . "\n</esp_knowledge_base>\n\n";
 }
 
-// Mémoire : on relit les anciens messages (seulement si la conversation est à toi)
-$exists    = check_access($convId, $uid);
-$history   = $exists ? load_messages($convId) : [];
-
 // Vérification du cache FAQ (uniquement 1er message sans pièce jointe, invalidé si les docs RAG changent)
 $cacheable = $mode !== 'image' && sekou_is_cacheable($message, $files, $history);
 $ragVer    = $cacheable ? sekou_rag_version($department, $level) : '';
@@ -130,29 +139,41 @@ $usedModel = '';
 $cacheHit  = false;
 
 if ($cached !== null) {
-    $reply      = $cached['reply'];
+    $reply      = sekou_enforce_visualization_policy($cached['reply'], $vizPolicy['intent'], $message);
     $ragSources = $cached['sources'];
     $usedModel  = $cached['model_used'] ?: ($config['fallback_model'] ?? $config['model']);
     $cacheHit   = true;
 } else {
-    // Gemini appelle l'assistant "model" au lieu de "assistant"
-    $contents = array_map(fn($m) => [
-        'role'  => $m['role'] === 'assistant' ? 'model' : 'user',
-        'parts' => [['text' => $m['content']]],
-    ], $history);
+    // Historique récent nettoyé (sans payloads base64 d'images ni trous d'alternance user/model)
+    $contents = $memoryCtx['gemini_contents'];
 
-    // Ajout du tour utilisateur actuel avec ses extraits RAG, ses fichiers et son texte
+    // Ajout du tour utilisateur actuel avec mémoire longue, extraits RAG, directive suivi, politique visuelle, fichiers et message
     $turnParts = [];
+    if (!empty($memoryCtx['memory_block'])) {
+        $turnParts[] = ['text' => $memoryCtx['memory_block']];
+    }
     if ($ragContext !== '') {
         $turnParts[] = ['text' => $ragContext];
+    }
+    if (!empty($turnAnalysis['prompt_directive'])) {
+        $turnParts[] = ['text' => $turnAnalysis['prompt_directive'] . "\n\n"];
+    }
+    if (!empty($vizPolicy['directive'])) {
+        $turnParts[] = ['text' => $vizPolicy['directive'] . "\n\n"];
     }
     foreach ($currentParts as $part) {
         $turnParts[] = $part;
     }
-    $contents[] = [
-        'role'  => 'user',
-        'parts' => $turnParts,
-    ];
+
+    if (!empty($contents) && ($contents[count($contents) - 1]['role'] ?? '') === 'user') {
+        $lastIdx = count($contents) - 1;
+        $contents[$lastIdx]['parts'] = array_merge($contents[$lastIdx]['parts'], $turnParts);
+    } else {
+        $contents[] = [
+            'role'  => 'user',
+            'parts' => $turnParts,
+        ];
+    }
 
     $payload = [
         'systemInstruction' => ['parts' => [['text' => sekou_system_prompt()]]],
@@ -217,6 +238,8 @@ if ($cached !== null) {
         ]);
         fail(502, "L'IA n'a renvoyé aucune réponse. Reformule ta question.");
     }
+
+    $reply = sekou_enforce_visualization_policy($reply, $vizPolicy['intent'], $message);
 
     if ($cacheable && strpos($reply, '[[SEKOU_') === false) {
         sekou_cache_put(
@@ -310,6 +333,9 @@ $userMsgId = isset($insertedIds[0]) ? (int) $insertedIds[0] : null;
 $botMsgId  = isset($insertedIds[1]) ? (int) $insertedIds[1] : null;
 $pdo->prepare('UPDATE conversations SET updated_at = CURRENT_TIMESTAMP WHERE id = ?')->execute([$convId]);
 $pdo->commit();
+
+$nextConvState = sekou_extract_assistant_state($reply, $message, $memoryCtx['conv_state']);
+sekou_save_conversation_state($pdo, $convId, $uid, $nextConvState);
 
 sekou_log_chat([
     'user_id'         => $uid,

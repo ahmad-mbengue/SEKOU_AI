@@ -28,24 +28,34 @@ Sekou est un assistant conversationnel moderne, réactif et multimodal propulsé
 ```text
 AI_project/
 ├── Backend/
+│   ├── ai_core.php         # Prompt système, aiguilleur de modèles, contrôle visuel et images
 │   ├── auth.php            # API d'authentification (login, register, verify, reset, logout)
 │   ├── bootstrap.php       # Initialisation CORS, session, connexion PDO PostgreSQL
-│   ├── chat.php            # Relais API Gemini multimodal (texte + fichiers)
+│   ├── chat.php            # Relais API Gemini multimodal coordonné (mémoire + suivi + RAG)
 │   ├── config.php          # Configuration applicative (charge les variables .env)
-│   ├── conversations.php   # Gestion des discussions (liste, renommage, suppression)
+│   ├── conversations.php   # Gestion des discussions (liste, renommage, troncature, suppression)
+│   ├── docs.php            # Gestion et recherche de la base documentaire ESP (RAG)
+│   ├── file_tools.php      # Lecture/conversion PDF, Word, Excel, CSV, code
 │   ├── history.php         # Historique des messages d'une discussion
 │   ├── mailer.php          # Envoi des codes email (mode 'log' ou API 'brevo')
-│   └── schema.sql          # Schéma de base de données PostgreSQL
+│   ├── memory.php          # Mémoire longue durée, résumés incrémentaux et résolution des suivis
+│   ├── rag.php             # Moteur RAG hybride (PostgreSQL Full-Text + Gemini Embeddings + RRF)
+│   └── schema.sql          # Schéma de base de données PostgreSQL (idempotent)
 ├── Frontend/
-│   ├── index.html          # Interface principale du chat
+│   ├── index.html          # Interface principale du chat (KaTeX, Highlight.js, Mermaid)
 │   ├── login.html          # Page d'authentification et de vérification
 │   ├── app.js              # Logique client du chat, reconnaissance vocale et uploads
 │   ├── auth.js             # Logique d'authentification côté client
+│   ├── markdown.js         # Moteur Markdown, formules KaTeX, tableaux et blocs de code
+│   ├── visuals.js          # Diagrammes Mermaid interactifs, courbes math, graphiques et images
 │   ├── style.css           # Thème principal (Dark / Light mode)
 │   ├── auth.css            # Styles de la page de connexion
 │   ├── logo.svg            # Logo Sekou complet
 │   └── logo-mark.svg       # Icône Sekou
 ├── scripts/
+│   ├── test_sekou.php              # Suite de tests automatisés Backend & DB (53 assertions)
+│   ├── test_frontend.mjs           # Suite de tests automatisés Frontend (KaTeX, Markdown, Mermaid)
+│   ├── benchmark_rag.php           # Benchmark RAG hybride
 │   ├── claim_conversations.php     # Rapatriement de conversations vers un compte
 │   └── migrate_mysql_to_pgsql.php  # Script de migration depuis MySQL vers PostgreSQL
 ├── .env.example            # Gabarit de configuration des variables d'environnement
@@ -108,7 +118,17 @@ Ouvrez le dossier `Frontend` avec un serveur local (ex. l'extension **Live Serve
 ## 🔒 Sécurité
 - Les clés API et les mots de passe ne sont **jamais** versionnés sur Git grâce au fichier `.env` protégé.
 - Toutes les requêtes SQL utilisent des requêtes préparées PDO contre les injections SQL.
-- Les messages et pièces jointes sont assainis et protégés contre les failles XSS.
+- Les messages et pièces jointes sont assainis et protégés contre les failles XSS (`trust: false` côté KaTeX, `securityLevel: 'strict'` côté Mermaid).
+
+---
+
+## 🧪 Tests automatisés
+Exécutez les suites de vérification avant tout déploiement :
+```bash
+php Backend/init_db.php
+php scripts/test_sekou.php
+node scripts/test_frontend.mjs
+```
 
 ---
 

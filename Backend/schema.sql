@@ -53,13 +53,48 @@ CREATE TABLE IF NOT EXISTS rate_limits (
 CREATE INDEX IF NOT EXISTS idx_rate_limits ON rate_limits (bucket, created_at);
 
 CREATE TABLE IF NOT EXISTS conversations (
-    id         VARCHAR(36) PRIMARY KEY,
-    user_id    BIGINT REFERENCES users(id) ON DELETE CASCADE,
-    title      VARCHAR(100) NOT NULL DEFAULT '',
-    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+    id                  VARCHAR(36) PRIMARY KEY,
+    user_id             BIGINT REFERENCES users(id) ON DELETE CASCADE,
+    title               VARCHAR(100) NOT NULL DEFAULT '',
+    summary             TEXT NOT NULL DEFAULT '',
+    summary_up_to_msg_id BIGINT NOT NULL DEFAULT 0,
+    active_topic        VARCHAR(255) NOT NULL DEFAULT '',
+    pending_question    TEXT NOT NULL DEFAULT '',
+    pending_options     JSONB NOT NULL DEFAULT '[]'::jsonb,
+    key_facts           JSONB NOT NULL DEFAULT '[]'::jsonb,
+    created_at          TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at          TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS idx_conversations_user ON conversations (user_id, updated_at DESC);
+
+-- Migration douce : colonnes de mémoire conversationnelle si la table existait déjà
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+                WHERE table_schema = current_schema() AND table_name = 'conversations' AND column_name = 'summary') THEN
+        ALTER TABLE conversations ADD COLUMN summary TEXT NOT NULL DEFAULT '';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+                WHERE table_schema = current_schema() AND table_name = 'conversations' AND column_name = 'summary_up_to_msg_id') THEN
+        ALTER TABLE conversations ADD COLUMN summary_up_to_msg_id BIGINT NOT NULL DEFAULT 0;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+                WHERE table_schema = current_schema() AND table_name = 'conversations' AND column_name = 'active_topic') THEN
+        ALTER TABLE conversations ADD COLUMN active_topic VARCHAR(255) NOT NULL DEFAULT '';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+                WHERE table_schema = current_schema() AND table_name = 'conversations' AND column_name = 'pending_question') THEN
+        ALTER TABLE conversations ADD COLUMN pending_question TEXT NOT NULL DEFAULT '';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+                WHERE table_schema = current_schema() AND table_name = 'conversations' AND column_name = 'pending_options') THEN
+        ALTER TABLE conversations ADD COLUMN pending_options JSONB NOT NULL DEFAULT '[]'::jsonb;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+                WHERE table_schema = current_schema() AND table_name = 'conversations' AND column_name = 'key_facts') THEN
+        ALTER TABLE conversations ADD COLUMN key_facts JSONB NOT NULL DEFAULT '[]'::jsonb;
+    END IF;
+END $$;
 
 CREATE TABLE IF NOT EXISTS messages (
     id              BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,

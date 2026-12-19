@@ -415,7 +415,13 @@ function rag_build_tsquery(string $question): string {
         'ses', 'notre', 'nos', 'votre', 'vos', 'il', 'elle', 'on', 'je', 'tu', 'nous',
         'vous', 'ils', 'elles', 'ai', 'as', 'ont', 'etre', 'avoir', 'faire', 'plus',
         'moins', 'estce', 'peut', 'peux', 'faut', 'dois', 'doit', 'y', 'en', 'ne', 'pas',
-        'bonjour', 'salut', 'sekou', 'stp', 'merci',
+        'bonjour', 'salut', 'sekou', 'stp', 'svp', 'merci', 'moi', 'toi',
+        'brievement', 'brièvement', 'rapidement', 'simplement', 'clairement',
+        'oui', 'ouais', 'non', 'ok', 'okay', 'daccord', 'bien', 'sur',
+        'continue', 'continuez', 'developpe', 'approfondis', 'explique', 'detaille',
+        'exemple', 'exemples', 'exercice', 'exercices', 'simple', 'simplement',
+        'debut', 'compris', 'reprends', 'suite', 'premier', 'premiere',
+        'deuxieme', 'second', 'seconde', 'deux', 'ensuite', 'apres',
     ];
 
     $words = preg_split('/[^\p{L}\p{N}]+/u', mb_strtolower($question), -1, PREG_SPLIT_NO_EMPTY) ?: [];
@@ -431,6 +437,14 @@ function rag_build_tsquery(string $question): string {
     }
 
     return implode(' | ', array_values($terms));
+}
+
+function rag_extract_query_tokens(string $question): array {
+    $ts = rag_build_tsquery($question);
+    if ($ts === '') {
+        return [];
+    }
+    return array_map(fn($p) => rtrim(trim($p), ':*'), explode(' | ', $ts));
 }
 
 function rag_search_lexical(
@@ -578,7 +592,7 @@ function rag_search(
 
     // Mode hybride : fusion RRF (Reciprocal Rank Fusion) lexical + sémantique
     $lexHits = rag_search_lexical($question, $department, $level, 18);
-    $semHits = rag_search_semantic($question, $department, $level, 18, 0.58);
+    $semHits = rag_search_semantic($question, $department, $level, 18, 0.63);
 
     if (empty($lexHits) && empty($semHits)) {
         return [];
@@ -606,6 +620,43 @@ function rag_search(
                 'lexical_score' => 0.0,
             ];
         }
+    }
+
+    // Filtrage de pertinence minimale pour éviter d'injecter des documents sans rapport
+    $queryTokens = rag_extract_query_tokens($question);
+    $tokenCount  = count($queryTokens);
+    $candidates = array_filter($candidates, function ($cand) use ($queryTokens, $tokenCount) {
+        $hasLex = $cand['lex_rank'] !== null;
+        $hasSem = $cand['sem_rank'] !== null;
+        if ($hasLex && $hasSem) {
+            return true;
+        }
+        if ($hasLex) {
+            if ((float) ($cand['lexical_score'] ?? 0.0) < 0.015) {
+                return false;
+            }
+            // Si la requête contient >= 2 termes significatifs mais aucune similarité sémantique,
+            // exige qu'au moins 2 termes distincts apparaissent dans le chunk/titre (évite les faux positifs sur un seul mot générique)
+            if ($tokenCount >= 2) {
+                $haystack = mb_strtolower(
+                    ($cand['title'] ?? '') . ' ' . ($cand['section_title'] ?? '') . ' ' . ($cand['content'] ?? '')
+                );
+                $matched = 0;
+                foreach ($queryTokens as $tk) {
+                    $stem = mb_strlen($tk) > 5 ? mb_substr($tk, 0, -1) : $tk;
+                    if (mb_strpos($haystack, $stem) !== false) {
+                        $matched++;
+                    }
+                }
+                return $matched >= 2;
+            }
+            return true;
+        }
+        return (float) ($cand['vector_score'] ?? 0.0) >= 0.66;
+    });
+
+    if (empty($candidates)) {
+        return [];
     }
 
     $k = 60.0;
