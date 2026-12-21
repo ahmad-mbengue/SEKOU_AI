@@ -1326,9 +1326,10 @@
       startOnLoad: false,
       securityLevel: "strict",
       theme: "base",
+      htmlLabels: false,
       fontFamily: 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif',
       flowchart: { htmlLabels: false, curve: "basis", padding: 16, nodeSpacing: 42, rankSpacing: 52 },
-      class: { padding: 14 },
+      class: { htmlLabels: false, padding: 14 },
       sequence: { actorMargin: 50, messageMargin: 36, mirrorActors: false },
       themeVariables: dark
         ? {
@@ -1359,6 +1360,63 @@
           },
     });
     return true;
+  }
+
+  function alignMermaidEdgeLabels(svgEl) {
+    if (!svgEl || typeof svgEl.querySelectorAll !== "function") return;
+    svgEl.querySelectorAll(".edgeLabel").forEach((group) => {
+      const bg = group.querySelector("rect");
+      if (!bg) return;
+      const txt = group.querySelector("text");
+      if (txt && typeof txt.getBBox === "function") {
+        try {
+          if (!String(txt.textContent || "").trim()) {
+            bg.style.display = "none";
+            return;
+          }
+          if (txt.parentNode && bg.parentNode !== txt.parentNode) {
+            txt.parentNode.insertBefore(bg, txt);
+            bg.removeAttribute("transform");
+          }
+          const bb = txt.getBBox();
+          if (bb && bb.width > 0 && bb.height > 0) {
+            bg.style.display = "";
+            bg.setAttribute("x", String(bb.x - 8));
+            bg.setAttribute("y", String(bb.y - 4));
+            bg.setAttribute("width", String(bb.width + 16));
+            bg.setAttribute("height", String(bb.height + 8));
+            bg.setAttribute("rx", "6");
+            bg.setAttribute("ry", "6");
+            return;
+          }
+        } catch {}
+      }
+      const fo = group.querySelector("foreignObject");
+      if (fo) {
+        const hasText = String(fo.textContent || "").trim().length > 0;
+        if (!hasText) {
+          bg.style.display = "none";
+          return;
+        }
+        const fx = parseFloat(fo.getAttribute("x") || "0") || 0;
+        const fy = parseFloat(fo.getAttribute("y") || "0") || 0;
+        const fw = parseFloat(fo.getAttribute("width") || "0") || 0;
+        const fh = parseFloat(fo.getAttribute("height") || "0") || 0;
+        if (fw > 0 && fh > 0) {
+          if (fo.parentNode && bg.parentNode !== fo.parentNode) {
+            fo.parentNode.insertBefore(bg, fo);
+            bg.removeAttribute("transform");
+          }
+          bg.style.display = "";
+          bg.setAttribute("x", String(fx - 6));
+          bg.setAttribute("y", String(fy - 3));
+          bg.setAttribute("width", String(fw + 12));
+          bg.setAttribute("height", String(fh + 6));
+          bg.setAttribute("rx", "6");
+          bg.setAttribute("ry", "6");
+        }
+      }
+    });
   }
 
   function openMermaidLightbox(svgMarkup, title) {
@@ -1587,6 +1645,8 @@
               }
             });
           }
+          // Recentre proprement chaque pilule de fond autour du texte des libellés de relations
+          requestAnimationFrame(() => alignMermaidEdgeLabels(svgEl));
         }
         expandBtn.hidden = false;
         svgBtn.hidden = false;
