@@ -978,7 +978,162 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
 }
 
 
-/* Sélecteur de niveau Model Router & Onglets intégrés dashboard (Lots 5, 7, 8, 9) */
+/* Sélecteur de niveau d'effort IA (pilule + slider coloré) */
+.effort-pill-btn {
+  --effort-color: #6366f1;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface-hover);
+  color: var(--text);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: border-color .15s ease, background .15s ease, box-shadow .15s ease;
+}
+.effort-pill-btn:hover {
+  border-color: var(--effort-color);
+}
+.effort-pill-btn[aria-expanded="true"] {
+  border-color: var(--effort-color);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--effort-color) 24%, transparent);
+}
+.effort-pill-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--effort-color);
+  flex: none;
+  transition: background-color .18s ease;
+}
+.effort-pill-brand {
+  font-weight: 600;
+  color: var(--text);
+}
+.effort-pill-val {
+  color: var(--effort-color);
+  font-weight: 600;
+  transition: color .18s ease;
+}
+
+.effort-popover {
+  --effort-color: #6366f1;
+  position: absolute;
+  right: 16px;
+  bottom: calc(100% + 10px);
+  width: min(92vw, 316px);
+  padding: 18px 20px 14px;
+  border-radius: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  z-index: 75;
+}
+.effort-head {
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.effort-title {
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: var(--effort-color);
+  line-height: 1.25;
+  transition: color .18s ease;
+}
+.effort-subtitle {
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.effort-track {
+  position: relative;
+  height: 36px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.24);
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+  overflow: hidden;
+}
+.effort-fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 36px;
+  border-radius: 999px;
+  background: var(--effort-color);
+  transition: width .16s cubic-bezier(.4, 0, .2, 1), background-color .18s ease;
+}
+.effort-dots {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.effort-dot {
+  position: absolute;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: rgba(100, 116, 139, 0.55);
+  transform: translate(-50%, -50%);
+}
+.effort-dot[data-stop="0"] { left: 18px; }
+.effort-dot[data-stop="1"] { left: calc(18px + (100% - 36px) * 1 / 3); }
+.effort-dot[data-stop="2"] { left: calc(18px + (100% - 36px) * 2 / 3); }
+.effort-dot[data-stop="3"] { left: calc(100% - 18px); }
+.effort-dot.passed {
+  background: rgba(255, 255, 255, 0.65);
+}
+.effort-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.26);
+  pointer-events: none;
+  transition: left .16s cubic-bezier(.4, 0, .2, 1);
+}
+.effort-labels {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+}
+.effort-step-btn {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 500;
+  padding: 4px 2px;
+  border-radius: 8px;
+  text-align: center;
+  transition: color .15s ease, background .15s ease;
+}
+.effort-step-btn:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+.effort-step-btn.active {
+  color: var(--effort-color);
+  font-weight: 700;
+}
+
+/* Couleurs distinctes par niveau d'effort */
+[data-effort="auto"]     { --effort-color: #6366f1; }
+[data-effort="fast"]     { --effort-color: #10b981; }
+[data-effort="advanced"] { --effort-color: #0084ff; }
+[data-effort="expert"]   { --effort-color: #f59e0b; }
+
 .ai-mode-select {
   height: 32px;
   border-radius: 16px;
@@ -1641,10 +1796,11 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
     height: 20px;
   }
 
-  /* Popovers (+, Plus, 3 points) transformés en feuilles basses (bottom-sheets) */
+  /* Popovers (+, Plus, 3 points, Niveau d'effort) transformés en feuilles basses (bottom-sheets) */
   .attach-popover,
   .more-popover,
-  .chat-context-menu {
+  .chat-context-menu,
+  .effort-popover {
     position: fixed !important;
     left: 10px !important;
     right: 10px !important;
@@ -1653,9 +1809,14 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
     width: auto !important;
     max-height: 72dvh;
     overflow-y: auto;
-    border-radius: 20px;
-    padding: 8px;
+    border-radius: 22px;
+    padding: 14px 16px;
     z-index: 140;
+  }
+  .effort-pill-btn {
+    height: 34px;
+    padding: 0 10px;
+    font-size: 12.5px;
   }
   .popover-row,
   .popover-row-rich {

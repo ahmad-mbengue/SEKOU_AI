@@ -701,6 +701,30 @@
             </button>
         </div>
 
+        <!-- Popover sélecteur de niveau d'effort IA (slider coloré) -->
+        <div id="effort-popover" class="chatgpt-popover effort-popover" data-effort="auto" role="dialog" aria-label="Niveau d'effort IA" hidden>
+            <div class="effort-head">
+                <div id="effort-title" class="effort-title">Auto</div>
+                <div id="effort-subtitle" class="effort-subtitle">Sekou · Routage intelligent</div>
+            </div>
+            <div id="effort-track" class="effort-track" role="slider" tabindex="0" aria-label="Niveau d'effort" aria-valuemin="0" aria-valuemax="3" aria-valuenow="0" aria-valuetext="Auto">
+                <div id="effort-fill" class="effort-fill"></div>
+                <div class="effort-dots" aria-hidden="true">
+                    <span class="effort-dot" data-stop="0"></span>
+                    <span class="effort-dot" data-stop="1"></span>
+                    <span class="effort-dot" data-stop="2"></span>
+                    <span class="effort-dot" data-stop="3"></span>
+                </div>
+                <div id="effort-thumb" class="effort-thumb"></div>
+            </div>
+            <div class="effort-labels">
+                <button type="button" class="effort-step-btn active" data-effort-key="auto">Auto</button>
+                <button type="button" class="effort-step-btn" data-effort-key="fast">Rapide</button>
+                <button type="button" class="effort-step-btn" data-effort-key="advanced">Avancé</button>
+                <button type="button" class="effort-step-btn" data-effort-key="expert">Expert</button>
+            </div>
+        </div>
+
         <input type="file" id="file-input" multiple hidden>
 
         <div id="composer-bar" class="composer-bar">
@@ -709,12 +733,17 @@
             </button>
             <textarea id="text" rows="1" placeholder="Demande à Sekou…" autocomplete="off" aria-label="Ton message"></textarea>
             <div class="composer-right">
-                <select id="ai-mode-select" class="ai-mode-select" aria-label="Niveau IA" title="Niveau de traitement IA (Auto par défaut)">
+                <select id="ai-mode-select" class="ai-mode-select" aria-label="Niveau IA" hidden>
                     <option value="auto" selected>Auto</option>
                     <option value="fast">Rapide</option>
                     <option value="advanced">Avancé</option>
                     <option value="expert">Expert</option>
                 </select>
+                <button type="button" id="effort-trigger" class="effort-pill-btn" data-effort="auto" aria-haspopup="dialog" aria-expanded="false" aria-controls="effort-popover" title="Choisir le niveau d'effort IA">
+                    <span class="effort-pill-dot" aria-hidden="true"></span>
+                    <span class="effort-pill-brand">Sekou</span>
+                    <span id="effort-pill-val" class="effort-pill-val">Auto</span>
+                </button>
                 <button type="button" id="mic" class="icon-btn" aria-label="Dicter un message">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
                 </button>

@@ -253,9 +253,13 @@ function applyUserPreferences(prefs, syncAiSelect = false) {
     delete root.dataset.fontSize;
   }
   if (syncAiSelect) {
-    const aiSel = document.getElementById("ai-mode-select");
-    if (aiSel && ["auto", "fast", "advanced", "expert"].includes(userPrefs.default_ai_mode)) {
-      aiSel.value = userPrefs.default_ai_mode;
+    if (typeof setEffortMode === "function") {
+      setEffortMode(userPrefs.default_ai_mode || "auto");
+    } else {
+      const aiSel = document.getElementById("ai-mode-select");
+      if (aiSel && ["auto", "fast", "advanced", "expert"].includes(userPrefs.default_ai_mode)) {
+        aiSel.value = userPrefs.default_ai_mode;
+      }
     }
   }
   const sb = { images: true, library: true, tools: true, ...(userPrefs.sidebar_items || {}) };
@@ -719,6 +723,7 @@ logoutBtn.addEventListener("click", async () => {
 function openAttachMenu() {
   closeProfileMenu();
   closeContextMenu();
+  if (typeof closeEffortPopover === "function") closeEffortPopover();
   attachMenu.hidden = false;
   attachBtn.setAttribute("aria-expanded", "true");
 }
@@ -1308,6 +1313,118 @@ chatContextMenu.addEventListener("click", async (e) => {
   }
 });
 
+// ===== Sélecteur visuel de niveau d'effort IA (Slider coloré à 4 crans) =====
+const EFFORT_LEVELS = [
+  { key: "auto",     label: "Auto",   sub: "Sekou · Routage intelligent" },
+  { key: "fast",     label: "Rapide", sub: "Sekou · Réponse éclair" },
+  { key: "advanced", label: "Avancé", sub: "Sekou · Code, Maths & Docs" },
+  { key: "expert",   label: "Expert", sub: "Sekou · Raisonnement profond" },
+];
+
+const effortTrigger = document.getElementById("effort-trigger");
+const effortPopover = document.getElementById("effort-popover");
+const effortTitle = document.getElementById("effort-title");
+const effortSubtitle = document.getElementById("effort-subtitle");
+const effortPillVal = document.getElementById("effort-pill-val");
+const effortTrack = document.getElementById("effort-track");
+const effortFill = document.getElementById("effort-fill");
+const effortThumb = document.getElementById("effort-thumb");
+
+function setEffortMode(key) {
+  const idx = Math.max(0, EFFORT_LEVELS.findIndex((l) => l.key === key));
+  const lvl = EFFORT_LEVELS[idx] || EFFORT_LEVELS[0];
+
+  const aiSel = document.getElementById("ai-mode-select");
+  if (aiSel) aiSel.value = lvl.key;
+  if (effortTrigger) effortTrigger.dataset.effort = lvl.key;
+  if (effortPopover) effortPopover.dataset.effort = lvl.key;
+  if (effortTitle) effortTitle.textContent = lvl.label;
+  if (effortSubtitle) effortSubtitle.textContent = lvl.sub;
+  if (effortPillVal) effortPillVal.textContent = lvl.label;
+
+  if (effortTrack) {
+    effortTrack.setAttribute("aria-valuenow", String(idx));
+    effortTrack.setAttribute("aria-valuetext", lvl.label);
+  }
+  const frac = idx / 3;
+  if (effortThumb) {
+    effortThumb.style.left = `calc(2px + (100% - 36px) * ${frac})`;
+  }
+  if (effortFill) {
+    effortFill.style.width = `calc(36px + (100% - 36px) * ${frac})`;
+  }
+  document.querySelectorAll("#effort-popover .effort-dot").forEach((dot) => {
+    const s = Number(dot.dataset.stop);
+    dot.classList.toggle("passed", s < idx);
+  });
+  document.querySelectorAll("#effort-popover .effort-step-btn").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.effortKey === lvl.key);
+  });
+}
+
+function openEffortPopover() {
+  if (!effortPopover || !effortTrigger) return;
+  closeAttachMenu();
+  closeProfileMenu();
+  closeContextMenu();
+  effortPopover.hidden = false;
+  effortTrigger.setAttribute("aria-expanded", "true");
+}
+
+function closeEffortPopover() {
+  if (!effortPopover || !effortTrigger) return;
+  effortPopover.hidden = true;
+  effortTrigger.setAttribute("aria-expanded", "false");
+}
+
+effortTrigger?.addEventListener("click", (e) => {
+  e.stopPropagation();
+  effortPopover?.hidden ? openEffortPopover() : closeEffortPopover();
+});
+
+function pickEffortFromClientX(clientX) {
+  if (!effortTrack) return;
+  const rect = effortTrack.getBoundingClientRect();
+  const ratio = Math.min(1, Math.max(0, (clientX - rect.left - 18) / Math.max(1, rect.width - 36)));
+  const idx = Math.round(ratio * 3);
+  setEffortMode(EFFORT_LEVELS[idx].key);
+}
+
+let effortDragging = false;
+effortTrack?.addEventListener("pointerdown", (e) => {
+  effortDragging = true;
+  if (typeof effortTrack.setPointerCapture === "function") {
+    try { effortTrack.setPointerCapture(e.pointerId); } catch {}
+  }
+  pickEffortFromClientX(e.clientX);
+});
+effortTrack?.addEventListener("pointermove", (e) => {
+  if (!effortDragging) return;
+  pickEffortFromClientX(e.clientX);
+});
+effortTrack?.addEventListener("pointerup", () => { effortDragging = false; });
+effortTrack?.addEventListener("pointercancel", () => { effortDragging = false; });
+
+effortTrack?.addEventListener("keydown", (e) => {
+  const cur = Number(effortTrack.getAttribute("aria-valuenow") || "0");
+  if (e.key === "ArrowRight" || e.key === "ArrowUp") {
+    e.preventDefault();
+    setEffortMode(EFFORT_LEVELS[Math.min(3, cur + 1)].key);
+  } else if (e.key === "ArrowLeft" || e.key === "ArrowDown") {
+    e.preventDefault();
+    setEffortMode(EFFORT_LEVELS[Math.max(0, cur - 1)].key);
+  }
+});
+
+document.querySelectorAll("#effort-popover .effort-step-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    setEffortMode(btn.dataset.effortKey);
+  });
+});
+
+// Synchronise l'état visuel initial avec les préférences chargées
+setEffortMode(userPrefs.default_ai_mode || "auto");
+
 // Fermeture des popups
 document.addEventListener("click", (e) => {
   if (!profileMenu.hidden && !profileMenu.contains(e.target) && !profileBtn.contains(e.target)) {
@@ -1319,6 +1436,9 @@ document.addEventListener("click", (e) => {
   if (!attachMenu.hidden && !attachMenu.contains(e.target) && !attachBtn.contains(e.target)) {
     closeAttachMenu();
   }
+  if (effortPopover && !effortPopover.hidden && !effortPopover.contains(e.target) && !effortTrigger?.contains(e.target)) {
+    closeEffortPopover();
+  }
 });
 
 document.addEventListener("keydown", (e) => {
@@ -1326,6 +1446,7 @@ document.addEventListener("keydown", (e) => {
     closeProfileMenu();
     closeContextMenu();
     closeAttachMenu();
+    closeEffortPopover();
     if (docsModal && !docsModal.hidden) closeDocsModal();
     if (libraryPickerModal && !libraryPickerModal.hidden) closeLibraryPickerModal();
     if (!isDesktop()) closeSidebar();
