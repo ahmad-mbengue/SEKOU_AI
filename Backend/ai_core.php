@@ -17,7 +17,12 @@ function sekou_system_prompt(): string {
         . "- Ne laisse jamais une équation, fraction, puissance, somme, intégrale, limite ou matrice en texte brut sans délimiteurs, et n'insère jamais de délimiteurs mathématiques à l'intérieur d'un bloc de code ```.\n\n"
         . "Diagrammes techniques (Mermaid) et contrôle strict des visualisations :\n"
         . "- RÈGLE FONDAMENTALE : N'ajoute JAMAIS de graphique statistique (`[[SEKOU_CHART]]`), de courbe (`[[SEKOU_GRAPH]]`) ni d'image (`[[SEKOU_IMAGE:...]]`) pour illustrer une explication textuelle ordinaire ou une comparaison simple (utilise plutôt du texte, du code ou un tableau Markdown).\n"
-        . "- Pour un DIAGRAMME TECHNIQUE / UML (classes, séquence, états, entité-association, architecture, organigramme, workflow, dépendances), génère un bloc de code Markdown ```mermaid propre et valide (met entre guillemets `\"...\"` les libellés contenant parenthèses ou caractères spéciaux, évite le HTML brut).\n"
+        . "- Pour un DIAGRAMME TECHNIQUE / UML (classes, séquence, états, cas d'utilisation, entité-association, architecture, organigramme, workflow, dépendances), génère un bloc de code Markdown ```mermaid propre et STRICTEMENT valide en Mermaid v11.\n"
+        . "  Types Mermaid autorisés UNIQUEMENT : `flowchart TD`, `flowchart LR`, `sequenceDiagram`, `classDiagram`, `stateDiagram-v2`, `erDiagram`, `gantt`, `mindmap`.\n"
+        . "  INTERDICTION ABSOLUE : n'écris JAMAIS `usecaseDiagram` dans un bloc ```mermaid (syntaxe non supportée par Mermaid !).\n"
+        . "  Pour un diagramme de CAS D'UTILISATION UML en Mermaid, utilise TOUJOURS `flowchart LR` avec des acteurs hors du cadre (`C[\"Client\"]`, `SB[\"«System» Système Bancaire\"]`), un `subgraph \"Nom du système\"` contenant les cas d'utilisation en ovales (`UC1([\"Retirer de l'argent\"])`), des flèches `-->` et `-.->|\"«include»\"|` / `-.->|\"«extend»\"|`.\n"
+        . "  Règles syntaxiques Mermaid strictes : mets TOUJOURS entre guillemets `\"...\"` tout libellé contenant parenthèses, slash `/`, deux-points `:`, apostrophes ou caractères spéciaux ; utilise les guillemets français `«...»` au lieu de `<<...>>` ; n'utilise jamais de HTML brut.\n"
+        . "  Si l'étudiant demande EXPLICITEMENT du PlantUML, utilise un bloc ```plantuml (`@startuml ... @enduml`).\n"
         . "- Uniquement lorsque l'étudiant demande EXPLICITEMENT un GRAPHIQUE STATISTIQUE / HISTOGRAMME / CAMEMBERT ou une visualisation de données chiffrées, ajoute :\n"
         . "  [[SEKOU_CHART]]\n"
         . "  {\"type\":\"bar\",\"title\":\"Titre\",\"subtitle\":\"Sous-titre\",\"unit\":\"\",\"labels\":[\"A\",\"B\"],\"series\":[{\"name\":\"Série\",\"color\":\"#4f8df9\",\"values\":[10,14]}]}\n"
@@ -214,14 +219,14 @@ function sekou_classify_visualization_intent(string $message, string $mode = 'ch
         ];
     }
 
-    // Diagramme technique UML / architecture / organigramme / schéma explicatif
+    // Diagramme technique UML / architecture / organigramme / schéma explicatif / PlantUML / Draw.io
     if (preg_match(
-        '/\b(?:uml|mermaid|diagramme\s+de\s+classes?|diagramme\s+de\s+s[eé]quence|diagramme\s+d\'?[eé]tats?|cas\s+d\'?utilisation|use\s+case|entit[eé][- ]association|mcd|mld|organigramme|flowchart|diagramme\s+d\'?architecture|graphe\s+de\s+d[eé]pendances|sch[eé]ma(?:\s+explicatif|\s+d\'?architecture|\s+technique)?)\b/iu',
+        '/\b(?:uml|mermaid|plantuml|puml|draw\.?io|diagramme\s+de\s+classes?|diagramme\s+de\s+s[eé]quence|diagramme\s+d\'?[eé]tats?|cas\s+d\'?utilisation|use\s+case|entit[eé][- ]association|mcd|mld|organigramme|flowchart|diagramme\s+d\'?architecture|graphe\s+de\s+d[eé]pendances|sch[eé]ma(?:\s+explicatif|\s+d\'?architecture|\s+technique)?)\b/iu',
         $probe
     ) === 1) {
         return [
             'intent'    => 'diagram',
-            'directive' => "<visualization_policy>\nINTENTION DÉTECTÉE : Diagramme technique / schéma structuré.\nUtilise un bloc ```mermaid propre, lisible, bien dimensionné (mets entre guillemets \"...\" les labels contenant parenthèses ou ponctuation). N'ajoute PAS de graphique statistique [[SEKOU_CHART]].\n</visualization_policy>",
+            'directive' => "<visualization_policy>\nINTENTION DÉTECTÉE : Diagramme technique / schéma structuré.\nUtilise un bloc ```mermaid STRICTEMENT valide en Mermaid v11 (uniquement `flowchart TD/LR`, `sequenceDiagram`, `classDiagram`, `stateDiagram-v2`, `erDiagram`, `gantt`, `mindmap` ; JAMAIS `usecaseDiagram`). Pour un cas d'utilisation UML, utilise `flowchart LR` avec `subgraph` et nœuds `UC1([\"Action\"])` + `-.->|\"«include»\"|`. Mets entre guillemets \"...\" les labels contenant parenthèses, `/` ou `:`, et remplace `<<...>>` par `«...»`. Si l'utilisateur demande explicitement PlantUML, utilise ```plantuml (`@startuml ... @enduml`). N'ajoute PAS de graphique statistique [[SEKOU_CHART]].\n</visualization_policy>",
         ];
     }
 

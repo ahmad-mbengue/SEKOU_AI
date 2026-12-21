@@ -900,24 +900,265 @@
     return card;
   }
 
-  // ===== 4. Diagrammes techniques Mermaid.js (UML, Architecture, Organigrammes, ER) =====
+  // ===== 4. Diagrammes techniques Mermaid.js, PlantUML & export Draw.io =====
   let mermaidSeq = 0;
+
+  function cleanDiagramLabel(str) {
+    return String(str || "")
+      .replace(/<<([^<>\n]+)>>/g, "«$1»")
+      .replace(/"/g, "'")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function safeMermaidId(raw, fallback) {
+    const cleaned = String(raw || "").replace(/[^A-Za-z0-9_]/g, "_").replace(/^_+/, "");
+    if (!cleaned) return fallback;
+    if (/^[0-9]/.test(cleaned)) return "n_" + cleaned;
+    if (/^(?:end|subgraph|graph|flowchart|class|style|classDef|click|linkStyle)$/i.test(cleaned)) {
+      return cleaned + "_node";
+    }
+    return cleaned;
+  }
+
+  function isUseCaseDiagram(rawCode) {
+    const s = String(rawCode || "").trim();
+    if (/^\s*usecaseDiagram\b/im.test(s)) return true;
+    const hasUsecase = /^\s*(?:usecase\s+|\([^)\n]+\)\s+as\s+[A-Za-z0-9_]+)/im.test(s);
+    const hasActorOrPkg = /^\s*(?:actor\s+|package\s+|rectangle\s+|system\s+)/im.test(s);
+    return hasUsecase && hasActorOrPkg;
+  }
+
+  function transpileUseCaseToMermaid(rawCode) {
+    const lines = String(rawCode || "").replace(/\r\n?/g, "\n").split("\n");
+    const actors = new Map();
+    const usecases = new Map();
+    const packages = []; // { id, title, ucIds: [] }
+    const pkgStack = [];
+    const edges = [];
+    let autoId = 0;
+
+    const ensureId = (alias, fallbackPrefix) => safeMermaidId(alias, `${fallbackPrefix}_${++autoId}`);
+
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line) continue;
+      if (/^(?:usecaseDiagram|@startuml|@enduml|left\s+to\s+right|top\s+to\s+bottom|skinparam\b|title\b|'|\/\/|%%)/i.test(line)) {
+        continue;
+      }
+
+      // Fermeture d'un bloc package / rectangle / system
+      if (line === "}") {
+        if (pkgStack.length > 0) pkgStack.pop();
+        continue;
+      }
+
+      // Ouverture package / rectangle / system "Nom" {
+      const pkgMatch = line.match(/^(?:package|rectangle|system|boundary)\s+(?:"([^"]+)"|'([^']+)'|([^{\n]+?))(?:\s+as\s+([A-Za-z0-9_]+))?\s*\{\s*$/i);
+      if (pkgMatch) {
+        const title = cleanDiagramLabel(pkgMatch[1] || pkgMatch[2] || pkgMatch[3] || "Système");
+        const id = ensureId(pkgMatch[4] || `pkg_${packages.length + 1}`, "pkg");
+        const pkg = { id, title, ucIds: [] };
+        packages.push(pkg);
+        pkgStack.push(pkg);
+        continue;
+      }
+
+      // Déclaration actor : actor "Label" as ID <<Stereotype>> | actor :Label: as ID | actor ID as "Label" | actor ID
+      const actorQuoted = line.match(/^actor\s+(?:"([^"]+)"|'([^']+)'|:([^:]+):)\s+as\s+([A-Za-z0-9_]+)(?:\s*(<<[^>]+>>|«[^»]+»))?\s*$/i);
+      if (actorQuoted) {
+        const label = cleanDiagramLabel(actorQuoted[1] || actorQuoted[2] || actorQuoted[3]);
+        const id = ensureId(actorQuoted[4], "actor");
+        const stereo = cleanDiagramLabel(actorQuoted[5] || "");
+        actors.set(id, { id, label, stereo });
+        continue;
+      }
+      const actorReverse = line.match(/^actor\s+([A-Za-z0-9_]+)\s+as\s+(?:"([^"]+)"|'([^']+)')(?:\s*(<<[^>]+>>|«[^»]+»))?\s*$/i);
+      if (actorReverse) {
+        const id = ensureId(actorReverse[1], "actor");
+        const label = cleanDiagramLabel(actorReverse[2] || actorReverse[3]);
+        const stereo = cleanDiagramLabel(actorReverse[4] || "");
+        actors.set(id, { id, label, stereo });
+        continue;
+      }
+      const actorSimple = line.match(/^actor\s+(?:"([^"]+)"|'([^']+)'|:([^:]+):|([A-Za-z0-9_]+))(?:\s*(<<[^>]+>>|«[^»]+»))?\s*$/i);
+      if (actorSimple) {
+        const rawName = actorSimple[1] || actorSimple[2] || actorSimple[3] || actorSimple[4];
+        const label = cleanDiagramLabel(rawName);
+        const id = ensureId(actorSimple[4] || rawName, "actor");
+        const stereo = cleanDiagramLabel(actorSimple[5] || "");
+        actors.set(id, { id, label, stereo });
+        continue;
+      }
+
+      // Déclaration usecase : usecase "Label" as UC1 | usecase (Label) as UC1 | (Label) as UC1
+      const ucQuoted = line.match(/^(?:usecase\s+)?(?:"([^"]+)"|'([^']+)'|\(([^)\n]+)\))\s+as\s+([A-Za-z0-9_]+)(?:\s*(<<[^>]+>>|«[^»]+»))?\s*$/i);
+      if (ucQuoted) {
+        const label = cleanDiagramLabel(ucQuoted[1] || ucQuoted[2] || ucQuoted[3]);
+        const id = ensureId(ucQuoted[4], "UC");
+        usecases.set(id, { id, label });
+        if (pkgStack.length > 0) pkgStack[pkgStack.length - 1].ucIds.push(id);
+        continue;
+      }
+      const ucReverse = line.match(/^usecase\s+([A-Za-z0-9_]+)\s+as\s+(?:"([^"]+)"|'([^']+)'|\(([^)\n]+)\))\s*$/i);
+      if (ucReverse) {
+        const id = ensureId(ucReverse[1], "UC");
+        const label = cleanDiagramLabel(ucReverse[2] || ucReverse[3] || ucReverse[4]);
+        usecases.set(id, { id, label });
+        if (pkgStack.length > 0) pkgStack[pkgStack.length - 1].ucIds.push(id);
+        continue;
+      }
+
+      // Relations : A --> B : label | A ..> B : <<include>> | A <|-- B | A -- B
+      const edgeMatch = line.match(/^([A-Za-z0-9_]+)\s*(<\|--|--\|>|<\.\.|\.\.>|<\.|\.>|<-+|-+>|---+|--)\s*([A-Za-z0-9_]+)(?:\s*:\s*(.+))?$/);
+      if (edgeMatch) {
+        const left = ensureId(edgeMatch[1], "n");
+        const op = edgeMatch[2];
+        const right = ensureId(edgeMatch[3], "n");
+        const lbl = cleanDiagramLabel(edgeMatch[4] || "");
+        edges.push({ left, op, right, lbl });
+      }
+    }
+
+    const out = ["flowchart LR"];
+    const inAnyPkg = new Set(packages.flatMap((p) => p.ucIds));
+    const humanActorIds = [];
+    const sysActorIds = [];
+    const ucIds = [];
+
+    for (const a of actors.values()) {
+      const isSystem = /system|syst[eè]me|externe|service|api|banque/i.test(`${a.stereo} ${a.label}`);
+      const fullLabel = a.stereo ? `${a.stereo} · ${a.label}` : a.label;
+      if (isSystem) {
+        out.push(`  ${a.id}["${fullLabel}"]`);
+        sysActorIds.push(a.id);
+      } else {
+        out.push(`  ${a.id}(["${fullLabel}"])`);
+        humanActorIds.push(a.id);
+      }
+    }
+
+    for (const pkg of packages) {
+      out.push(`  subgraph ${pkg.id}["${pkg.title}"]`);
+      for (const uid of pkg.ucIds) {
+        const uc = usecases.get(uid);
+        if (uc) {
+          out.push(`    ${uc.id}(["${uc.label}"])`);
+          ucIds.push(uc.id);
+        }
+      }
+      out.push("  end");
+    }
+
+    for (const uc of usecases.values()) {
+      if (!inAnyPkg.has(uc.id)) {
+        out.push(`  ${uc.id}(["${uc.label}"])`);
+        ucIds.push(uc.id);
+      }
+    }
+
+    for (const e of edges) {
+      let from = e.left;
+      let to = e.right;
+      let arrow = "-->";
+      const isDotted = e.op.includes(".");
+      if (e.op.startsWith("<")) {
+        from = e.right;
+        to = e.left;
+        arrow = isDotted ? "-.->" : "-->";
+      } else if (e.op === "--" || e.op === "---") {
+        arrow = "---";
+      } else if (isDotted) {
+        arrow = "-.->";
+      } else {
+        arrow = "-->";
+      }
+
+      if (e.lbl) {
+        if (arrow === "-.->") {
+          out.push(`  ${from} -.->|"${e.lbl}"| ${to}`);
+        } else if (arrow === "---") {
+          out.push(`  ${from} ---|"${e.lbl}"| ${to}`);
+        } else {
+          out.push(`  ${from} -->|"${e.lbl}"| ${to}`);
+        }
+      } else {
+        out.push(`  ${from} ${arrow} ${to}`);
+      }
+    }
+
+    // Styles visuels UML propres (acteurs vs cas d'utilisation)
+    if (humanActorIds.length) {
+      out.push("  classDef umlActor fill:#eef2ff,stroke:#3248c4,stroke-width:2px,color:#1e293b");
+      out.push(`  class ${humanActorIds.join(",")} umlActor`);
+    }
+    if (sysActorIds.length) {
+      out.push("  classDef umlSystem fill:#f1f5f9,stroke:#475569,stroke-width:2px,stroke-dasharray:4 3,color:#0f172a");
+      out.push(`  class ${sysActorIds.join(",")} umlSystem`);
+    }
+    if (ucIds.length) {
+      out.push("  classDef umlUseCase fill:#ffffff,stroke:#2563eb,stroke-width:1.5px,color:#0f172a");
+      out.push(`  class ${ucIds.join(",")} umlUseCase`);
+    }
+
+    return out.join("\n");
+  }
 
   function sanitizeMermaidCode(rawCode) {
     let s = String(rawCode || "").replace(/\r\n?/g, "\n").trim();
-    // Retire d'éventuelles balises ```mermaid imbriquées
-    s = s.replace(/^```(?:mermaid)?\s*\n?/i, "").replace(/\n?```\s*$/i, "").trim();
+    // Retire d'éventuelles balises ```mermaid / ```plantuml imbriquées
+    s = s.replace(/^```(?:mermaid|plantuml|puml)?\s*\n?/i, "").replace(/\n?```\s*$/i, "").trim();
     // Retire tout HTML dangereux (<script>, event handlers)
     s = s.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "");
     s = s.replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "");
-    // Répare les labels non cités contenant des parenthèses dans des nœuds flowchart A[Label (Info)]
+
+    // Transpilation automatique si le LLM a produit du usecaseDiagram / PlantUML Use Case
+    if (isUseCaseDiagram(s)) {
+      return transpileUseCaseToMermaid(s);
+    }
+
+    // Retire @startuml/@enduml s'ils traînent autour d'un diagramme Mermaid
+    s = s.replace(/^\s*@startuml[^\n]*\n?/i, "").replace(/\n?\s*@enduml\s*$/i, "").trim();
+
+    // Réparations syntaxiques ciblées pour flowchart / graph
     if (/^(?:flowchart|graph)\b/im.test(s)) {
-      s = s.replace(/(\b[A-Za-z0-9_-]+\s*)\[([^\]"\n]*\([^\]"\n]*\)[^\]"\n]*)\]/g, '$1["$2"]');
+      // Remplace <<Stereotype>> par «Stereotype» (évite les erreurs de parsing SVG/HTML)
+      s = s.replace(/<<([^<>\n]+)>>/g, "«$1»");
+
+      // Répare les labels carrés non quotés contenant parenthèses, slash ou deux-points : A[Label (Info) / détail]
+      s = s.replace(
+        /(\b[A-Za-z0-9_-]+\s*)\[([^\]"\n]*[()\/:][^\]"\n]*)\]/g,
+        (_, pre, inner) => `${pre}["${inner.replace(/"/g, "'").trim()}"]`
+      );
+
+      // Répare les losanges non quotés contenant parenthèses, slash, deux-points ou ?
+      s = s.replace(
+        /(\b[A-Za-z0-9_-]+\s*)\{([^}"\n]*[()\/:?][^}"\n]*)\}/g,
+        (_, pre, inner) => `${pre}{"${inner.replace(/"/g, "'").trim()}"}`
+      );
+
+      // Répare les labels d'arêtes non quotés contenant parenthèses, slash ou guillemets : -->|Label (A/B)|
+      s = s.replace(
+        /\|([^|"\n]*[()\/:][^|"\n]*)\|/g,
+        (_, inner) => `|"${inner.replace(/"/g, "'").trim()}"|`
+      );
+
+      // Sécurise les subgraphs non quotés avec parenthèses ou slash : subgraph Titre (Détail)
+      let sgIdx = 0;
+      s = s.replace(/^(\s*subgraph\s+)([^"\[\n]+)$/gm, (full, prefix, rest) => {
+        const t = rest.trim();
+        if (!t || /^[A-Za-z0-9_-]+$/.test(t) || /\[/.test(t) || /^"[^"]+"$/.test(t)) return full;
+        if (/[()\/:]/.test(t)) {
+          return `${prefix}sg_${++sgIdx}["${t.replace(/"/g, "'")}"]`;
+        }
+        return full;
+      });
     }
     return s;
   }
 
-  function detectMermaidTitle(code) {
+  function detectMermaidTitle(code, rawCode) {
+    if (rawCode && isUseCaseDiagram(rawCode)) return "Diagramme de cas d'utilisation UML";
     const first = (String(code || "").trim().split("\n")[0] || "").toLowerCase();
     if (first.startsWith("classdiagram")) return "Diagramme de classes UML";
     if (first.startsWith("sequencediagram")) return "Diagramme de séquence UML";
@@ -928,6 +1169,144 @@
     if (first.startsWith("gitgraph")) return "Graphe Git";
     if (first.startsWith("flowchart") || first.startsWith("graph")) return "Diagramme technique / Organigramme";
     return "Diagramme technique";
+  }
+
+  function escapeXmlAttr(str) {
+    return String(str || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&apos;");
+  }
+
+  // Export Draw.io (.drawio / mxGraph XML) depuis un diagramme Mermaid structuré
+  function buildDrawioXml(mermaidCode, title) {
+    const lines = String(mermaidCode || "").replace(/\r\n?/g, "\n").split("\n");
+    const nodes = new Map();
+    const edges = [];
+
+    const addNode = (id, label, shape = "rect") => {
+      if (!id) return;
+      const existing = nodes.get(id);
+      if (!existing || (label && existing.label === id)) {
+        nodes.set(id, { id, label: label || id, shape: existing?.shape && shape === "rect" ? existing.shape : shape });
+      }
+    };
+
+    const parseNodeToken = (tok) => {
+      const t = String(tok || "").trim();
+      const patterns = [
+        { re: /^([A-Za-z0-9_-]+)\s*\(\["([^"]+)"\]\)$/, shape: "stadium" },
+        { re: /^([A-Za-z0-9_-]+)\s*\(\[([^\]]+)\]\)$/, shape: "stadium" },
+        { re: /^([A-Za-z0-9_-]+)\s*\{"([^"]+)"\}$/, shape: "rhombus" },
+        { re: /^([A-Za-z0-9_-]+)\s*\{([^}]+)\}$/, shape: "rhombus" },
+        { re: /^([A-Za-z0-9_-]+)\s*\["([^"]+)"\]$/, shape: "rect" },
+        { re: /^([A-Za-z0-9_-]+)\s*\[([^\]]+)\]$/, shape: "rect" },
+        { re: /^([A-Za-z0-9_-]+)\s*\("([^"]+)"\)$/, shape: "rounded" },
+        { re: /^([A-Za-z0-9_-]+)\s*\(([^)]+)\)$/, shape: "rounded" },
+        { re: /^([A-Za-z0-9_-]+)$/, shape: "rect" },
+      ];
+      for (const p of patterns) {
+        const m = t.match(p.re);
+        if (m) {
+          addNode(m[1], m[2] ? m[2].trim() : m[1], p.shape);
+          return m[1];
+        }
+      }
+      return null;
+    };
+
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line || /^(?:flowchart|graph|classDiagram|sequenceDiagram|stateDiagram|erDiagram|subgraph|end|classDef|class\s|style\s|linkStyle|%%)/i.test(line)) {
+        continue;
+      }
+      // Relation Mermaid : A -->|"lbl"| B | A -.->|"lbl"| B | A -. "lbl" .-> B | A --> B | A --- B
+      const rel = line.match(/^(.+?)\s*(?:-\.\s*"([^"]*)"\s*\.->|-\.->\|"([^"]*)"\||-\.->\|([^|]*)\||-->\|"([^"]*)"\||-->\|([^|]*)\||---\|"([^"]*)"\||-\.->|-->|---|->>|-->>)\s*(.+)$/);
+      if (rel) {
+        const fromId = parseNodeToken(rel[1]);
+        const toId = parseNodeToken(rel[8]);
+        const lbl = (rel[2] || rel[3] || rel[4] || rel[5] || rel[6] || rel[7] || "").trim();
+        const dashed = line.includes("-.->") || line.includes(".->") || line.includes("-->>");
+        if (fromId && toId) {
+          edges.push({ from: fromId, to: toId, label: lbl, dashed });
+        }
+        continue;
+      }
+      // Déclaration de nœud isolé ou participant/class
+      const decl = line.match(/^(?:participant|actor|class)\s+([A-Za-z0-9_-]+)(?:\s+as\s+(.+))?$/i);
+      if (decl) {
+        addNode(decl[1], (decl[2] || decl[1]).replace(/^"|"$/g, "").trim(), "rect");
+        continue;
+      }
+      parseNodeToken(line);
+    }
+
+    const nodeArr = [...nodes.values()];
+    const cols = Math.max(2, Math.ceil(Math.sqrt(Math.max(1, nodeArr.length))));
+    const cellIds = new Map();
+    const cellsXml = [];
+    let nextId = 2;
+
+    nodeArr.forEach((n, idx) => {
+      const cid = String(nextId++);
+      cellIds.set(n.id, cid);
+      const col = idx % cols;
+      const row = Math.floor(idx / cols);
+      const x = 60 + col * 240;
+      const y = 60 + row * 120;
+      const w = Math.min(220, Math.max(140, n.label.length * 7 + 36));
+      const h = n.shape === "rhombus" ? 72 : 52;
+      let style = "rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#2563eb;strokeWidth=1.5;";
+      if (n.shape === "stadium") {
+        style = "ellipse;whiteSpace=wrap;html=1;fillColor=#eef2ff;strokeColor=#3248c4;strokeWidth=1.5;";
+      } else if (n.shape === "rhombus") {
+        style = "rhombus;whiteSpace=wrap;html=1;fillColor=#fffbeb;strokeColor=#d97706;strokeWidth=1.5;";
+      }
+      cellsXml.push(
+        `        <mxCell id="${cid}" value="${escapeXmlAttr(n.label)}" style="${style}" vertex="1" parent="1">\n` +
+        `          <mxGeometry x="${x}" y="${y}" width="${w}" height="${h}" as="geometry" />\n` +
+        `        </mxCell>`
+      );
+    });
+
+    edges.forEach((e) => {
+      const src = cellIds.get(e.from);
+      const tgt = cellIds.get(e.to);
+      if (!src || !tgt) return;
+      const eid = String(nextId++);
+      const style = `edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;${e.dashed ? "dashed=1;" : ""}strokeColor=#475569;`;
+      cellsXml.push(
+        `        <mxCell id="${eid}" value="${escapeXmlAttr(e.label)}" style="${style}" edge="1" parent="1" source="${src}" target="${tgt}">\n` +
+        `          <mxGeometry relative="1" as="geometry" />\n` +
+        `        </mxCell>`
+      );
+    });
+
+    const diagramName = escapeXmlAttr(title || "Diagramme Sekou");
+    return [
+      '<?xml version="1.0" encoding="UTF-8"?>',
+      '<mxfile host="app.diagrams.net" agent="Sekou AI">',
+      `  <diagram id="sekou-diag" name="${diagramName}">`,
+      '    <mxGraphModel dx="1200" dy="800" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1169" pageHeight="827">',
+      "      <root>",
+      '        <mxCell id="0" />',
+      '        <mxCell id="1" parent="0" />',
+      ...cellsXml,
+      "      </root>",
+      "    </mxGraphModel>",
+      "  </diagram>",
+      "</mxfile>",
+    ].join("\n");
+  }
+
+  function exportMermaidAsDrawio(mermaidCode, title, filename) {
+    const xml = buildDrawioXml(mermaidCode, title);
+    const blob = new Blob([xml], { type: "application/xml;charset=utf-8" });
+    const u = URL.createObjectURL(blob);
+    downloadDataUrl(u, filename || "diagramme_sekou.drawio");
+    setTimeout(() => URL.revokeObjectURL(u), 1000);
   }
 
   function ensureMermaidInitialized() {
@@ -1060,9 +1439,10 @@
     img.src = url;
   }
 
-  function createMermaidCard(rawCode) {
+  function createMermaidCard(rawCode, options = {}) {
     const cleanCode = sanitizeMermaidCode(rawCode);
-    const title = detectMermaidTitle(cleanCode);
+    const title = options.titleOverride || detectMermaidTitle(cleanCode, rawCode);
+    const subtitle = options.subtitle || "Mermaid · interactif";
 
     const card = document.createElement("div");
     card.className = "viz-card mermaid-card";
@@ -1075,7 +1455,7 @@
     hTitle.textContent = title;
     const hSub = document.createElement("div");
     hSub.className = "viz-subtitle";
-    hSub.textContent = "Mermaid · interactif";
+    hSub.textContent = subtitle;
     titles.append(hTitle, hSub);
 
     const actions = document.createElement("div");
@@ -1104,7 +1484,14 @@
     pngBtn.textContent = "PNG";
     pngBtn.hidden = true;
 
-    actions.append(expandBtn, codeBtn, svgBtn, pngBtn);
+    const drawioBtn = document.createElement("button");
+    drawioBtn.type = "button";
+    drawioBtn.className = "mermaid-act-pill";
+    drawioBtn.textContent = "Draw.io";
+    drawioBtn.title = "Télécharger au format .drawio éditable";
+    drawioBtn.hidden = true;
+
+    actions.append(expandBtn, codeBtn, svgBtn, pngBtn, drawioBtn);
     head.append(titles, actions);
     card.appendChild(head);
 
@@ -1117,7 +1504,7 @@
     sourceBox.className = "md-pre mermaid-source";
     sourceBox.hidden = true;
     const sourceCode = document.createElement("code");
-    sourceCode.textContent = cleanCode;
+    sourceCode.textContent = options.originalCode ? String(options.originalCode).trim() : cleanCode;
     sourceBox.appendChild(sourceCode);
     card.appendChild(sourceBox);
 
@@ -1168,6 +1555,7 @@
         expandBtn.hidden = false;
         svgBtn.hidden = false;
         pngBtn.hidden = false;
+        drawioBtn.hidden = false;
         expandBtn.addEventListener("click", () => openMermaidLightbox(stage.innerHTML, title));
         svgBtn.addEventListener("click", () => {
           const blob = new Blob([stage.innerHTML], { type: "image/svg+xml;charset=utf-8" });
@@ -1176,6 +1564,7 @@
           setTimeout(() => URL.revokeObjectURL(u), 1000);
         });
         pngBtn.addEventListener("click", () => exportSvgAsPng(stage.querySelector("svg"), "diagramme_sekou.png"));
+        drawioBtn.addEventListener("click", () => exportMermaidAsDrawio(cleanCode, title, "diagramme_sekou.drawio"));
       } catch {
         // Nettoie d'éventuels conteneurs d'erreur injectés par Mermaid dans document.body
         const errNode = document.getElementById("d" + renderId) || document.getElementById(renderId);
@@ -1185,6 +1574,179 @@
     };
 
     runRender();
+    return card;
+  }
+
+  async function encodeKrokiDeflate(sourceText) {
+    if (typeof CompressionStream === "undefined" || typeof TextEncoder === "undefined") {
+      return null;
+    }
+    const bytes = new TextEncoder().encode(String(sourceText || ""));
+    const cs = new CompressionStream("deflate");
+    const writer = cs.writable.getWriter();
+    writer.write(bytes);
+    writer.close();
+    const compressed = new Uint8Array(await new Response(cs.readable).arrayBuffer());
+    let bin = "";
+    for (let i = 0; i < compressed.length; i++) {
+      bin += String.fromCharCode(compressed[i]);
+    }
+    return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_");
+  }
+
+  function createPlantUmlCard(rawCode) {
+    const trimmed = String(rawCode || "").replace(/\r\n?/g, "\n").trim();
+    // Si c'est un diagramme de cas d'utilisation PlantUML, on le rend localement via Mermaid (instantané et hors-ligne)
+    if (isUseCaseDiagram(trimmed)) {
+      return createMermaidCard(trimmed, {
+        sourceLang: "plantuml",
+        originalCode: trimmed,
+        titleOverride: "Diagramme de cas d'utilisation UML",
+        subtitle: "PlantUML · rendu interactif",
+      });
+    }
+
+    const card = document.createElement("div");
+    card.className = "viz-card mermaid-card plantuml-card";
+
+    const head = document.createElement("div");
+    head.className = "viz-head";
+    const titles = document.createElement("div");
+    const hTitle = document.createElement("div");
+    hTitle.className = "viz-title";
+    hTitle.textContent = "Diagramme UML (PlantUML)";
+    const hSub = document.createElement("div");
+    hSub.className = "viz-subtitle";
+    hSub.textContent = "PlantUML · documentation technique";
+    titles.append(hTitle, hSub);
+
+    const actions = document.createElement("div");
+    actions.className = "viz-head-actions";
+
+    const codeBtn = document.createElement("button");
+    codeBtn.type = "button";
+    codeBtn.className = "mermaid-act-pill";
+    codeBtn.textContent = "Code";
+
+    const copyBtn = document.createElement("button");
+    copyBtn.type = "button";
+    copyBtn.className = "mermaid-act-pill";
+    copyBtn.textContent = "Copier";
+
+    const svgBtn = document.createElement("button");
+    svgBtn.type = "button";
+    svgBtn.className = "mermaid-act-pill";
+    svgBtn.textContent = "SVG";
+    svgBtn.hidden = true;
+
+    const pngBtn = document.createElement("button");
+    pngBtn.type = "button";
+    pngBtn.className = "mermaid-act-pill";
+    pngBtn.textContent = "PNG";
+    pngBtn.hidden = true;
+
+    actions.append(codeBtn, copyBtn, svgBtn, pngBtn);
+    head.append(titles, actions);
+    card.appendChild(head);
+
+    const stage = document.createElement("div");
+    stage.className = "mermaid-stage";
+    stage.textContent = "Rendu PlantUML en cours…";
+    card.appendChild(stage);
+
+    const sourceBox = document.createElement("pre");
+    sourceBox.className = "md-pre mermaid-source";
+    sourceBox.hidden = true;
+    const sourceCode = document.createElement("code");
+    sourceCode.textContent = trimmed;
+    sourceBox.appendChild(sourceCode);
+    card.appendChild(sourceBox);
+
+    codeBtn.addEventListener("click", () => {
+      sourceBox.hidden = !sourceBox.hidden;
+      codeBtn.textContent = sourceBox.hidden ? "Code" : "Masquer";
+    });
+    copyBtn.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(trimmed);
+        copyBtn.textContent = "Copié ✓";
+        setTimeout(() => { copyBtn.textContent = "Copier"; }, 1600);
+      } catch {}
+    });
+
+    const showFallback = (reason) => {
+      stage.textContent = "";
+      stage.className = "mermaid-fallback";
+      const msg = document.createElement("div");
+      msg.className = "mermaid-fallback-msg";
+      msg.textContent = reason || "Aperçu PlantUML indisponible ; le code source PlantUML reste consultable ci-dessous.";
+      stage.appendChild(msg);
+      sourceBox.hidden = false;
+      codeBtn.hidden = true;
+    };
+
+    const fullUml = /@startuml/i.test(trimmed) ? trimmed : `@startuml\n${trimmed}\n@enduml`;
+    (async () => {
+      try {
+        if (typeof fetch !== "function") throw new Error("offline");
+        const encoded = await encodeKrokiDeflate(fullUml);
+        if (!encoded) throw new Error("no deflate");
+        const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+        const timer = ctrl ? setTimeout(() => ctrl.abort(), 7000) : null;
+        const resp = await fetch(`https://kroki.io/plantuml/svg/${encoded}`, {
+          method: "GET",
+          signal: ctrl ? ctrl.signal : undefined,
+        });
+        if (timer) clearTimeout(timer);
+        if (!resp.ok) throw new Error("http " + resp.status);
+        const svgText = await resp.text();
+        if (!svgText || !svgText.includes("<svg")) throw new Error("invalid svg");
+
+        // Rendu isolé via data-URI dans <img> : aucun script SVG externe ne peut s'exécuter
+        const bytes = new TextEncoder().encode(svgText);
+        let bin = "";
+        const chunk = 0x8000;
+        for (let i = 0; i < bytes.length; i += chunk) {
+          bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+        }
+        const dataUri = `data:image/svg+xml;base64,${btoa(bin)}`;
+
+        stage.textContent = "";
+        const img = document.createElement("img");
+        img.className = "plantuml-svg-img";
+        img.src = dataUri;
+        img.alt = "Diagramme PlantUML";
+        stage.appendChild(img);
+
+        svgBtn.hidden = false;
+        pngBtn.hidden = false;
+        svgBtn.addEventListener("click", () => {
+          const blob = new Blob([svgText], { type: "image/svg+xml;charset=utf-8" });
+          const u = URL.createObjectURL(blob);
+          downloadDataUrl(u, "diagramme_plantuml_sekou.svg");
+          setTimeout(() => URL.revokeObjectURL(u), 1000);
+        });
+        pngBtn.addEventListener("click", () => {
+          const tmp = new Image();
+          tmp.onload = () => {
+            const w = Math.max(600, tmp.naturalWidth || 800);
+            const h = Math.max(320, tmp.naturalHeight || 500);
+            const canvas = document.createElement("canvas");
+            canvas.width = w * 2;
+            canvas.height = h * 2;
+            const ctx = canvas.getContext("2d");
+            ctx.fillStyle = themePalette().bg;
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.drawImage(tmp, 0, 0, canvas.width, canvas.height);
+            downloadDataUrl(canvas.toDataURL("image/png"), "diagramme_plantuml_sekou.png");
+          };
+          tmp.src = dataUri;
+        });
+      } catch {
+        showFallback("Rendu PlantUML hors-ligne : copie ou colle le code ci-dessous dans PlantUML / VS Code.");
+      }
+    })();
+
     return card;
   }
 
@@ -1244,7 +1806,10 @@
     createChartCard,
     createMathGraphCard,
     createMermaidCard,
+    createPlantUmlCard,
     sanitizeMermaidCode,
+    transpileUseCaseToMermaid,
+    buildDrawioXml,
     createImageCard,
   };
 })();

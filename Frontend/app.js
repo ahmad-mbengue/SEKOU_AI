@@ -691,9 +691,224 @@ btnUploadFile.addEventListener("click", () => {
   fileInput.click();
 });
 
+// ===== Sélecteur "Ajouter depuis la bibliothèque ESP" =====
+const libraryPickerModal = document.getElementById("library-picker-modal");
+const closeLibPickerBtn = document.getElementById("close-lib-picker-btn");
+const libPickerSearch = document.getElementById("lib-picker-search");
+const libPickerList = document.getElementById("lib-picker-list");
+const libPickerCounter = document.getElementById("lib-picker-counter");
+const libPickerConfirm = document.getElementById("lib-picker-confirm");
+const libPickerCancel = document.getElementById("lib-picker-cancel");
+const libPickerOpenFull = document.getElementById("lib-picker-open-full");
+
+let libPickerDocs = [];
+const libPickerSelected = new Set();
+
+function utf8ToBase64(str) {
+  const bytes = new TextEncoder().encode(String(str || ""));
+  let bin = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(bin);
+}
+
+function updateLibPickerCounter() {
+  const slotsLeft = Math.max(0, 5 - attachedFiles.length);
+  const count = libPickerSelected.size;
+  if (libPickerCounter) {
+    libPickerCounter.textContent = `${count} sélectionné(s) · ${slotsLeft} emplacement(s) disponible(s)`;
+  }
+  if (libPickerConfirm) {
+    libPickerConfirm.disabled = count === 0;
+    libPickerConfirm.textContent = count > 0 ? `Joindre (${count})` : "Joindre la sélection";
+  }
+}
+
+function renderLibPickerList() {
+  if (!libPickerList) return;
+  const q = (libPickerSearch?.value || "").trim().toLowerCase();
+  const alreadyIds = new Set(attachedFiles.filter((f) => f.libraryDocId).map((f) => Number(f.libraryDocId)));
+  const filtered = libPickerDocs.filter((d) => {
+    if (!q) return true;
+    const hay = `${d.title || ""} ${d.category || ""} ${d.department || ""} ${d.level || ""} ${d.excerpt || ""}`.toLowerCase();
+    return hay.includes(q);
+  });
+
+  libPickerList.textContent = "";
+  if (!filtered.length) {
+    const empty = document.createElement("div");
+    empty.className = "docs-empty";
+    empty.textContent = q
+      ? "Aucun document autorisé ne correspond à cette recherche."
+      : "Aucun document disponible dans ton périmètre ESP pour le moment.";
+    libPickerList.appendChild(empty);
+    updateLibPickerCounter();
+    return;
+  }
+
+  const scopeLabels = { promotion: "Promo", department: "Département", esp: "ESP" };
+  filtered.forEach((doc) => {
+    const id = Number(doc.id);
+    const isAttached = alreadyIds.has(id);
+    const isChecked = libPickerSelected.has(id);
+
+    const row = document.createElement("label");
+    row.className = `lib-picker-row${isChecked ? " selected" : ""}${isAttached ? " attached" : ""}`;
+
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.checked = isChecked || isAttached;
+    cb.disabled = isAttached;
+    cb.addEventListener("change", () => {
+      const slotsLeft = Math.max(0, 5 - attachedFiles.length);
+      if (cb.checked) {
+        if (libPickerSelected.size >= slotsLeft) {
+          cb.checked = false;
+          showToast("Maximum 5 fichiers par message.");
+          return;
+        }
+        libPickerSelected.add(id);
+        row.classList.add("selected");
+      } else {
+        libPickerSelected.delete(id);
+        row.classList.remove("selected");
+      }
+      updateLibPickerCounter();
+    });
+
+    const info = document.createElement("div");
+    info.className = "lib-picker-info";
+
+    const top = document.createElement("div");
+    top.className = "lib-picker-top";
+    const titleEl = document.createElement("strong");
+    titleEl.textContent = doc.title || `Document #${id}`;
+    top.appendChild(titleEl);
+    if (isAttached) {
+      const tag = document.createElement("span");
+      tag.className = "lib-picker-tag attached";
+      tag.textContent = "Déjà joint";
+      top.appendChild(tag);
+    }
+
+    const meta = document.createElement("div");
+    meta.className = "lib-picker-meta";
+    const parts = [
+      doc.category,
+      doc.department,
+      doc.level,
+      scopeLabels[doc.visibility_scope] || doc.visibility_scope,
+    ].filter(Boolean);
+    meta.textContent = parts.join(" · ");
+
+    info.append(top, meta);
+    if (doc.excerpt) {
+      const ex = document.createElement("div");
+      ex.className = "lib-picker-excerpt";
+      ex.textContent = String(doc.excerpt).replace(/\s+/g, " ").trim();
+      info.appendChild(ex);
+    }
+
+    row.append(cb, info);
+    libPickerList.appendChild(row);
+  });
+
+  updateLibPickerCounter();
+}
+
+async function openLibraryPickerModal() {
+  if (!libraryPickerModal) return;
+  if (attachedFiles.length >= 5) {
+    showToast("Maximum 5 fichiers déjà joints à ce message.");
+    return;
+  }
+  libPickerSelected.clear();
+  if (libPickerSearch) libPickerSearch.value = "";
+  libraryPickerModal.hidden = false;
+  if (libPickerList) {
+    libPickerList.innerHTML = '<div class="docs-empty">Chargement des documents autorisés…</div>';
+  }
+  updateLibPickerCounter();
+  try {
+    const data = await getJson("/docs.php");
+    libPickerDocs = Array.isArray(data.documents) ? data.documents : [];
+    renderLibPickerList();
+    libPickerSearch?.focus();
+  } catch (err) {
+    if (libPickerList) {
+      libPickerList.textContent = "";
+      const errDiv = document.createElement("div");
+      errDiv.className = "docs-empty";
+      errDiv.textContent = "Impossible de charger la bibliothèque : " + (err?.message || "erreur réseau");
+      libPickerList.appendChild(errDiv);
+    }
+  }
+}
+
+function closeLibraryPickerModal() {
+  if (libraryPickerModal) libraryPickerModal.hidden = true;
+}
+
+libPickerSearch?.addEventListener("input", renderLibPickerList);
+closeLibPickerBtn?.addEventListener("click", closeLibraryPickerModal);
+libPickerCancel?.addEventListener("click", closeLibraryPickerModal);
+libraryPickerModal?.addEventListener("click", (e) => {
+  if (e.target === libraryPickerModal) closeLibraryPickerModal();
+});
+libPickerOpenFull?.addEventListener("click", () => {
+  closeLibraryPickerModal();
+  openDocsModal();
+});
+
+libPickerConfirm?.addEventListener("click", async () => {
+  const ids = [...libPickerSelected];
+  if (!ids.length) return;
+  libPickerConfirm.disabled = true;
+  libPickerConfirm.textContent = "Chargement…";
+
+  let added = 0;
+  for (const id of ids) {
+    if (attachedFiles.length >= 5) break;
+    try {
+      const data = await getJson(`/docs.php?action=view&id=${encodeURIComponent(id)}`);
+      const doc = data?.document;
+      if (!doc || typeof doc.raw_content !== "string") continue;
+      const safeBase = String(doc.title || `document_${id}`)
+        .replace(/[\\/:*?"<>|]+/g, "_")
+        .trim()
+        .slice(0, 80) || `document_${id}`;
+      const filename = /\.(md|txt|csv|json)$/i.test(safeBase) ? safeBase : `${safeBase}.md`;
+      const rawText = doc.raw_content;
+      const b64 = utf8ToBase64(rawText);
+      const byteSize = new TextEncoder().encode(rawText).length;
+      attachedFiles.push({
+        name: filename,
+        size: byteSize,
+        type: "text/markdown",
+        data: `data:text/markdown;base64,${b64}`,
+        previewUrl: null,
+        libraryDocId: id,
+      });
+      added++;
+    } catch (err) {
+      showToast(`Accès refusé ou document #${id} indisponible.`);
+    }
+  }
+
+  closeLibraryPickerModal();
+  if (added > 0) {
+    renderAttachments();
+    updateRightButton();
+    text.focus();
+    showToast(`${added} document(s) de la bibliothèque joint(s).`);
+  }
+});
+
 document.getElementById("btn-library")?.addEventListener("click", () => {
   closeAttachMenu();
-  showToast("Ajout depuis la bibliothèque bientôt disponible.");
+  openLibraryPickerModal();
 });
 
 function setImageMode(on) {
@@ -864,7 +1079,9 @@ function renderAttachments() {
     } else {
       const icon = document.createElement("div");
       icon.className = "attach-doc-icon";
-      icon.innerHTML = '<svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>';
+      icon.innerHTML = f.libraryDocId
+        ? '<svg viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>'
+        : '<svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>';
       pill.appendChild(icon);
     }
 
@@ -1063,6 +1280,7 @@ document.addEventListener("keydown", (e) => {
     closeContextMenu();
     closeAttachMenu();
     if (docsModal && !docsModal.hidden) closeDocsModal();
+    if (libraryPickerModal && !libraryPickerModal.hidden) closeLibraryPickerModal();
     if (!isDesktop()) closeSidebar();
   }
 });

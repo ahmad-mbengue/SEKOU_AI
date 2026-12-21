@@ -274,5 +274,74 @@ assertTrue(
   "Erreur syntaxe Mermaid : repli propre + texte pédagogique préservé"
 );
 
+// 5. Transpilation automatique usecaseDiagram (cas réel GAB) -> Mermaid flowchart LR valide
+mermaidCalls.length = 0;
+const ucContainer = new FakeElement("div");
+const ucMd = [
+  "```mermaid",
+  "usecaseDiagram",
+  '  actor "Client" as C',
+  '  actor "Technicien" as T',
+  '  actor "Système Bancaire" as SB <<System>>',
+  '  package "Logiciel du GAB" {',
+  '    usecase "Retirer de l\'argent" as UC1',
+  '    usecase "Consulter le solde" as UC2',
+  '    usecase "S\'authentifier (Code PIN)" as UC3',
+  '    usecase "Maintenance / Recharge" as UC4',
+  "  }",
+  "  C --> UC1",
+  "  C --> UC2",
+  "  T --> UC4",
+  "  UC1 ..> UC3 : <<include>>",
+  "  UC1 --> SB",
+  "```",
+].join("\n");
+sandbox.SekouMarkdown.renderFormattedText(ucContainer, ucMd, true);
+await new Promise((r) => setTimeout(r, 20));
+const transpiled = mermaidCalls[0]?.code || "";
+assertTrue(
+  transpiled.startsWith("flowchart LR") &&
+    !transpiled.includes("usecaseDiagram") &&
+    !transpiled.includes("<<System>>") &&
+    transpiled.includes('subgraph pkg_1["Logiciel du GAB"]') &&
+    transpiled.includes('UC3(["S\'authentifier (Code PIN)"])') &&
+    transpiled.includes('UC1 -.->|"«include»"| UC3'),
+  "usecaseDiagram (GAB) transpilé automatiquement en Mermaid flowchart LR valide"
+);
+assertTrue(
+  ucContainer.textContent.includes("Diagramme de cas d'utilisation UML"),
+  "Titre UML détecté correctement pour un usecaseDiagram transpilé"
+);
+
+// 6. Bloc ```plantuml rendu nativement (cas d'utilisation hors-ligne + Draw.io XML)
+mermaidCalls.length = 0;
+const pumlContainer = new FakeElement("div");
+const pumlMd = [
+  "```plantuml",
+  "@startuml",
+  'actor "Étudiant ESP" as E',
+  'rectangle "Plateforme Sekou" {',
+  '  usecase "Poser une question" as U1',
+  "}",
+  "E --> U1",
+  "@enduml",
+  "```",
+].join("\n");
+sandbox.SekouMarkdown.renderFormattedText(pumlContainer, pumlMd, true);
+await new Promise((r) => setTimeout(r, 20));
+assertTrue(
+  mermaidCalls.length === 1 && mermaidCalls[0].code.includes('U1(["Poser une question"])'),
+  "Bloc ```plantuml (use case) rendu automatiquement sans erreur"
+);
+
+// 7. Export Draw.io (.drawio / mxGraph XML)
+const drawioXml = sandbox.SekouVisuals.buildDrawioXml(transpiled, "GAB UML");
+assertTrue(
+  drawioXml.includes("<mxfile") &&
+    drawioXml.includes("Retirer de l&apos;argent") &&
+    drawioXml.includes('edge="1"'),
+  "Export Draw.io (.drawio) génère un XML mxGraph valide avec nœuds et liens"
+);
+
 console.log(`\nRésultat Frontend : ${passed} réussi(s), ${failed} échoué(s).`);
 process.exit(failed > 0 ? 1 : 0);

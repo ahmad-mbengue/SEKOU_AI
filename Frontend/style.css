@@ -1232,3 +1232,125 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
   color: var(--muted);
   line-height: 1.4;
 }
+
+/* Sélecteur de documents depuis la bibliothèque ESP */
+.lib-picker-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.lib-picker-search {
+  width: 100%;
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 13.5px;
+}
+.lib-picker-search:focus {
+  outline: none;
+  border-color: var(--accent, #3248c4);
+}
+.lib-picker-counter {
+  font-size: 12px;
+  color: var(--muted);
+}
+.lib-picker-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 320px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+.lib-picker-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  background: var(--surface);
+  cursor: pointer;
+  transition: border-color .15s ease, background .15s ease;
+}
+.lib-picker-row:hover {
+  background: var(--surface-hover);
+}
+.lib-picker-row.selected {
+  border-color: var(--accent, #3248c4);
+  background: rgba(50, 72, 196, 0.08);
+}
+.lib-picker-row.attached {
+  opacity: 0.7;
+  cursor: default;
+}
+.lib-picker-row input[type="checkbox"] {
+  margin-top: 3px;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  accent-color: var(--accent, #3248c4);
+}
+.lib-picker-info {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.lib-picker-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.lib-picker-top strong {
+  font-size: 13.5px;
+  line-height: 1.3;
+}
+.lib-picker-tag {
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(50, 72, 196, 0.14);
+  color: var(--accent, #3248c4);
+  font-weight: 600;
+}
+.lib-picker-meta {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.lib-picker-excerpt {
+  font-size: 12px;
+  color: var(--muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  line-height: 1.35;
+}
+.lib-picker-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.lib-picker-foot-right {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.plantuml-svg-img {
+  max-width: 100%;
+  height: auto;
+  display: block;
+  margin: 0 auto;
+}

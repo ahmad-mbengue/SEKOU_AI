@@ -272,6 +272,35 @@
     </div>
 </div>
 
+<!-- Modale Sélection de documents depuis la Bibliothèque ESP -->
+<div id="library-picker-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="lib-picker-title" hidden>
+    <div class="modal-card profile-modal-card">
+        <div class="modal-head">
+            <div>
+                <h2 id="lib-picker-title" class="modal-title">Ajouter depuis la bibliothèque ESP</h2>
+                <p class="modal-subtitle">Sélectionne des documents autorisés de ton périmètre à joindre à ton message.</p>
+            </div>
+            <button type="button" id="close-lib-picker-btn" class="icon-btn" aria-label="Fermer">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            </button>
+        </div>
+        <div class="modal-body">
+            <div class="lib-picker-toolbar">
+                <input type="search" id="lib-picker-search" class="lib-picker-search" placeholder="Rechercher par titre, matière, catégorie, niveau…" autocomplete="off">
+                <div id="lib-picker-counter" class="lib-picker-counter">0 sélectionné(s) · max 5 fichiers</div>
+            </div>
+            <div id="lib-picker-list" class="lib-picker-list"></div>
+            <div class="lib-picker-foot">
+                <button type="button" id="lib-picker-open-full" class="btn-mini">Gérer la bibliothèque</button>
+                <div class="lib-picker-foot-right">
+                    <button type="button" id="lib-picker-cancel" class="btn-mini">Annuler</button>
+                    <button type="button" id="lib-picker-confirm" class="btn-primary-mini" disabled>Joindre la sélection</button>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
 <!-- Modale Personnalisation (Apparence, Pédagogie Sekou, Voix, Ergonomie) -->
 <div id="customize-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="customize-modal-title" hidden>
     <div class="modal-card profile-modal-card">
@@ -640,13 +669,13 @@
                     <div class="row-rich-desc">Importez des fichiers depuis l’ordinateur</div>
                 </div>
             </button>
-            <button type="button" class="popover-row-rich disabled" id="btn-library">
+            <button type="button" class="popover-row-rich" id="btn-library">
                 <div class="row-rich-icon">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
                 </div>
                 <div class="row-rich-text">
                     <div class="row-rich-title">Ajouter depuis la bibliothèque</div>
-                    <div class="row-rich-desc">Parcourez et recherchez vos fichiers</div>
+                    <div class="row-rich-desc">Joignez un document autorisé de l'ESP</div>
                 </div>
             </button>
             <button type="button" class="popover-row-rich" id="btn-generate-image">

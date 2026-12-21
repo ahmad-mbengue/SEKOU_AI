@@ -341,6 +341,8 @@
 
         if (lang === "mermaid" && root.SekouVisuals?.createMermaidCard) {
           container.appendChild(root.SekouVisuals.createMermaidCard(codeBody));
+        } else if ((lang === "plantuml" || lang === "puml") && root.SekouVisuals?.createPlantUmlCard) {
+          container.appendChild(root.SekouVisuals.createPlantUmlCard(codeBody));
         } else {
           container.appendChild(createCodeBlockElement(lang, codeBody));
         }
