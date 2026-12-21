@@ -578,6 +578,38 @@ assertTrue(
     "Schéma [[SEKOU_CIRCUIT]] tolère nodes/edges, pixels x/y, fan-out tableau et fences ```json"
   );
 
+  // Reproduit exactement le cas de la capture (type: "JK_FLIP_FLOP", GATE1.IN génériques, bus CLR/RESET vers 4 bascules)
+  const mod10RealSvg = sandbox.SekouVisuals.renderDigitalCircuitSvg({
+    title: "Compteur Modulo 10 JK",
+    components: [
+      { id: "CLK", type: "CLOCK", label: "1 Hz", x: 1, y: 2 },
+      { id: "JK0", type: "JK_FLIP_FLOP", x: 2, y: 1 },
+      { id: "JK1", type: "JK_FLIP_FLOP", x: 3, y: 1 },
+      { id: "JK2", type: "JK_FLIP_FLOP", x: 4, y: 1 },
+      { id: "JK3", type: "JK_FLIP_FLOP", x: 5, y: 1 },
+      { id: "GATE1", type: "AND_GATE", x: 4, y: 3 },
+    ],
+    wires: [
+      { from: "CLK.OUT", to: "JK0.CLK" },
+      { from: "JK0.Q", to: "JK1.CLK" },
+      { from: "JK1.Q", to: "JK2.CLK" },
+      { from: "JK2.Q", to: "JK3.CLK" },
+      { from: "JK1.Q", to: "GATE1.IN" },
+      { from: "JK3.Q", to: "GATE1.IN" },
+      { from: "GATE1.OUT", to: "JK0.CLR" },
+      { from: "GATE1.OUT", to: "JK1.CLR" },
+      { from: "GATE1.OUT", to: "JK2.CLR" },
+      { from: "GATE1.OUT", to: "JK3.CLR" },
+    ],
+  });
+  const redWireCount = (mod10RealSvg.match(/stroke="#dc2626"/g) || []).length;
+  assertTrue(
+    mod10RealSvg.includes("JK_FF") &&
+      mod10RealSvg.includes("AND2") &&
+      redWireCount >= 10,
+    `Cas réel Modulo-10 JK_FLIP_FLOP + AND_GATE + CLR/IN : 4 vraies bascules JK_FF + ${redWireCount} segments de fils rouges tracés`
+  );
+
   // Vérifie qu'un JSON vide n'affiche JAMAIS un cadre blanc vide silencieux
   const emptyCard = sandbox.SekouVisuals.createDigitalCircuitCard({ title: "Vide" });
   const emptyFb = emptyCard.findAll((el) => el.className === "mermaid-fallback");

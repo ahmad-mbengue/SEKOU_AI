@@ -2779,57 +2779,79 @@
   // ===== 7. Moteur natif de Schémas d'Électronique Numérique (style Multisim / IEEE) =====
   let circuitSeq = 0;
 
-  function normalizeCircuitCompType(rawType) {
-    const t = String(rawType || "").trim().toUpperCase().replace(/[\s-]+/g, "_");
-    if (t === "D" || t === "D_FF" || t === "DFF" || t === "BASCULE_D" || t === "FLIPFLOP_D") return "D_FF";
-    if (t === "JK" || t === "JK_FF" || t === "JKFF" || t === "BASCULE_JK") return "JK_FF";
-    if (t === "T" || t === "T_FF" || t === "TFF" || t === "BASCULE_T") return "T_FF";
-    if (t === "SR" || t === "RS" || t === "SR_FF" || t === "RS_FF" || t === "SRFF" || t === "RSFF" || t === "BASCULE_SR" || t === "BASCULE_RS") return "SR_FF";
-    if (t === "NOT" || t === "INV" || t === "INVERTER" || t === "NON") return "NOT";
-    if (t.startsWith("NAND") || t === "NON_ET") return "NAND";
-    if (t.startsWith("AND") || t === "ANALOG_AND" || t === "ET") return "AND";
-    if (t.startsWith("XNOR") || t === "NXOR") return "XNOR";
-    if (t.startsWith("XOR") || t === "OU_EXCLUSIF") return "XOR";
-    if (t.startsWith("NOR") || t === "NON_OU") return "NOR";
-    if (t.startsWith("OR") || t === "OU") return "OR";
-    if (t === "CLOCK" || t === "CLK" || t === "HORLOGE" || t === "PULSE") return "CLOCK";
-    if (t === "PROBE" || t === "LED" || t === "LAMP" || t === "SONDE" || t === "OUTPUT") return "PROBE";
-    if (t === "DCD_HEX" || t === "7SEG" || t === "SEG7" || t === "HEX" || t === "DISPLAY" || t === "AFFICHEUR") return "DCD_HEX";
-    if (t === "VCC" || t === "HIGH" || t === "ONE" || t === "1" || t === "+5V") return "VCC";
-    if (t === "GND" || t === "LOW" || t === "ZERO" || t === "0") return "GND";
-    if (t === "INPUT" || t === "IN" || t === "SWITCH" || t === "ENTREE") return "INPUT";
+  function normalizeCircuitCompType(rawType, idHint = "") {
+    const t = String(rawType || "").trim().toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+    const idU = String(idHint || "").trim().toUpperCase();
+
+    // 1. Bascules (tolère JK_FLIPFLOP, JK_FLIP_FLOP, FLIP_FLOP_JK, BASCULE_JK, 74LS73, 74LS76, etc.)
+    if (/(?:^|_)JK(?:$|_|FF|FLIP|BASCULE)/.test(t) || /(?:FLIP|FF|BASCULE).*JK/.test(t) || /^74\w*(?:73|76|107|112)$/.test(t)) return "JK_FF";
+    if (/(?:^|_)D_?(?:FF|FLIP)/.test(t) || /(?:FLIP|FF|BASCULE).*_D(?:$|_)/.test(t) || t === "D" || t === "BASCULE_D" || /^74\w*(?:74|175)$/.test(t)) return "D_FF";
+    if (/(?:^|_)T_?(?:FF|FLIP)/.test(t) || /(?:FLIP|FF|BASCULE).*_T(?:$|_)/.test(t) || t === "T" || t === "BASCULE_T") return "T_FF";
+    if (/(?:^|_)(?:SR|RS)(?:$|_|FF|FLIP|LATCH)/.test(t) || /(?:FLIP|FF|BASCULE|LATCH).*(?:SR|RS)/.test(t)) return "SR_FF";
+    if (t === "FLIP_FLOP" || t === "FLIPFLOP" || t === "FF" || t === "BASCULE") {
+      if (/^JK/.test(idU)) return "JK_FF";
+      if (/^(?:SR|RS)/.test(idU)) return "SR_FF";
+      if (/^T\d/.test(idU)) return "T_FF";
+      return "D_FF";
+    }
+
+    // 2. Portes logiques (ordre important : XNOR/XOR/NAND/NOR avant AND/OR/NOT)
+    if (t.includes("XNOR") || t.includes("NXOR") || t.includes("ENOR")) return "XNOR";
+    if (t.includes("XOR") || t.includes("OU_EXCLUSIF")) return "XOR";
+    if (t.includes("NAND") || t === "NON_ET" || /^74\w*00$/.test(t)) return "NAND";
+    if (t.includes("NOR") || t === "NON_OU" || /^74\w*02$/.test(t)) return "NOR";
+    if (t === "NOT" || t === "INV" || t.includes("INVERT") || t === "NON" || t === "PORTE_NON" || /^74\w*04$/.test(t)) return "NOT";
+    if (t === "AND" || /^AND\d*$/.test(t) || t.includes("_AND") || t.startsWith("AND_") || t === "ET" || t === "PORTE_ET" || /^74\w*08$/.test(t)) return "AND";
+    if (t === "OR" || /^OR\d*$/.test(t) || t.includes("_OR") || t.startsWith("OR_") || t === "OU" || t === "PORTE_OU" || /^74\w*32$/.test(t)) return "OR";
+
+    // 3. Sources, sondes, afficheur 7 segments
+    if (t.includes("CLOCK") || t === "CLK" || t.includes("HORLOGE") || t.includes("PULSE") || t.includes("OSC")) return "CLOCK";
+    if (t.includes("PROBE") || t.includes("LED") || t.includes("LAMP") || t.includes("SONDE") || t === "OUTPUT" || t === "OUT" || t.includes("LIGHT")) return "PROBE";
+    if (t.includes("DCD") || t.includes("7SEG") || t.includes("SEG7") || t.includes("SEVEN_SEG") || t === "HEX" || t.includes("DISPLAY") || t.includes("AFFICHEUR")) return "DCD_HEX";
+    if (t === "VCC" || t === "VDD" || t === "HIGH" || t === "LOGIC_1" || t === "ONE" || t === "1" || t === "5V") return "VCC";
+    if (t === "GND" || t === "VSS" || t === "LOW" || t === "LOGIC_0" || t === "ZERO" || t === "0" || t === "GROUND" || t === "MASSE") return "GND";
+    if (t === "INPUT" || t === "IN" || t.includes("SWITCH") || t.includes("ENTREE") || t.includes("BUTTON")) return "INPUT";
+
+    // 4. Dernier secours par l'ID si le type était inconnu (ex: id="JK0" -> JK_FF)
+    if (/^JK\d*$/.test(idU)) return "JK_FF";
+    if (/^DFF\d*$|^D_?FF\d*$/.test(idU)) return "D_FF";
+    if (/^TFF\d*$|^T_?FF\d*$/.test(idU)) return "T_FF";
+    if (/^(?:SR|RS)_?FF\d*$/.test(idU)) return "SR_FF";
+    if (/^CLK\d*$|^CLOCK\d*$/.test(idU)) return "CLOCK";
+
     return t || "D_FF";
   }
 
   function normalizeCircuitPin(compType, rawPin) {
     const p = String(rawPin || "").trim().toUpperCase().replace(/\s+/g, "");
     if (["D_FF", "JK_FF", "T_FF", "SR_FF"].includes(compType)) {
-      if (p === "~Q" || p === "QBAR" || p === "Q_BAR" || p === "QN" || p === "NOTQ" || p === "NOT_Q" || p === "/Q" || p === "Q'" || p === "Q_N") return "~Q";
-      if (p === "Q" || p === "OUT") return "Q";
-      if (p === "CLK" || p === "CLOCK" || p === "CP" || p === "H" || p === "CK") return "CLK";
-      if (p === "SET" || p === "PRE" || p === "PR" || p === "PRESET" || p === "S_BAR") return "SET";
-      if (p === "RESET" || p === "RST" || p === "CLR" || p === "CLEAR" || p === "R_BAR") return "RESET";
-      if (compType === "D_FF" && (p === "D" || p === "IN" || p === "A")) return "D";
+      if (p === "~Q" || p === "QBAR" || p === "Q_BAR" || p === "QN" || p === "NOTQ" || p === "NOT_Q" || p === "Q_NOT" || p === "/Q" || p === "!Q" || p === "Q'" || p === "Q_N" || p === "OUT_N") return "~Q";
+      if (p === "Q" || p === "OUT" || p === "OUTPUT" || /^Q[0-9A-D]$/.test(p)) return "Q";
+      if (p === "CLK" || p === "CLOCK" || p === "CP" || p === "H" || p === "CK" || p === "C" || p === "HORLOGE" || p === "~CLK" || p === "/CLK") return "CLK";
+      if (p === "SET" || p === "~SET" || p === "/SET" || p === "PRE" || p === "~PRE" || p === "/PRE" || p === "PR" || p === "PRESET" || p === "S_BAR" || p === "SD") return "SET";
+      if (p === "RESET" || p === "~RESET" || p === "/RESET" || p === "RST" || p === "~RST" || p === "/RST" || p === "CLR" || p === "~CLR" || p === "/CLR" || p === "CLEAR" || p === "CLR_N" || p === "CLRBAR" || p === "R_BAR" || p === "RAZ" || p === "MR" || p === "AR") return "RESET";
+      if (compType === "D_FF" && (p === "D" || p === "IN" || p === "DATA" || p === "A")) return "D";
       if (compType === "JK_FF" && (p === "J" || p === "K")) return p;
-      if (compType === "T_FF" && (p === "T" || p === "IN")) return "T";
+      if (compType === "T_FF" && (p === "T" || p === "IN" || p === "TOGGLE")) return "T";
       if (compType === "SR_FF" && (p === "S" || p === "R")) return p;
       return p;
     }
     if (["NOT", "AND", "NAND", "OR", "NOR", "XOR", "XNOR"].includes(compType)) {
-      if (p === "Y" || p === "OUT" || p === "Q" || p === "Z" || p === "S") return "Y";
-      if (p === "A" || p === "IN" || p === "IN1" || p === "I1" || p === "1") return "A";
-      if (p === "B" || p === "IN2" || p === "I2" || p === "2") return "B";
-      if (p === "C" || p === "IN3" || p === "I3" || p === "3") return "C";
-      if (p === "D" || p === "IN4" || p === "I4" || p === "4") return "D";
+      if (p === "Y" || p === "OUT" || p === "OUTPUT" || p === "Q" || p === "Z" || p === "S" || p === "SORTIE" || p === "F") return "Y";
+      if (p === "A" || p === "IN1" || p === "IN_1" || p === "I1" || p === "E1" || p === "1" || p === "INPUT1" || p === "INPUT_1") return "A";
+      if (p === "B" || p === "IN2" || p === "IN_2" || p === "I2" || p === "E2" || p === "2" || p === "INPUT2" || p === "INPUT_2") return "B";
+      if (p === "C" || p === "IN3" || p === "IN_3" || p === "I3" || p === "E3" || p === "3" || p === "INPUT3" || p === "INPUT_3") return "C";
+      if (p === "D" || p === "IN4" || p === "IN_4" || p === "I4" || p === "E4" || p === "4" || p === "INPUT4" || p === "INPUT_4") return "D";
+      if (p === "IN" || p === "INPUT" || p === "") return "__AUTO_IN__";
       return "A";
     }
     if (compType === "CLOCK" || compType === "VCC" || compType === "GND" || compType === "INPUT") return "OUT";
     if (compType === "PROBE") return "IN";
     if (compType === "DCD_HEX") {
-      if (p === "D3" || p === "MSB" || p === "B3" || p === "3" || p === "D" || p === "IN3") return "D3";
-      if (p === "D2" || p === "B2" || p === "2" || p === "C" || p === "IN2") return "D2";
-      if (p === "D1" || p === "B1" || p === "1" || p === "B" || p === "IN1") return "D1";
-      if (p === "D0" || p === "LSB" || p === "B0" || p === "0" || p === "A" || p === "IN0") return "D0";
+      if (p === "D3" || p === "MSB" || p === "B3" || p === "3" || p === "D" || p === "IN3" || p === "Q3") return "D3";
+      if (p === "D2" || p === "B2" || p === "2" || p === "C" || p === "IN2" || p === "Q2") return "D2";
+      if (p === "D1" || p === "B1" || p === "1" || p === "B" || p === "IN1" || p === "Q1") return "D1";
+      if (p === "D0" || p === "LSB" || p === "B0" || p === "0" || p === "A" || p === "IN0" || p === "Q0") return "D0";
       return "D0";
     }
     return p;
@@ -2930,7 +2952,7 @@
       const gy = Number(yRaw);
       normComps.push({
         id,
-        type: normalizeCircuitCompType(rawType),
+        type: normalizeCircuitCompType(rawType, id),
         rawType,
         type_label: String(rc.type_label || "").trim(),
         label: rc.label !== undefined ? String(rc.label) : (rc.text !== undefined ? String(rc.text) : ""),
@@ -3036,8 +3058,9 @@
     const rawComps = normalized.components;
     const rawWires = normalized.wires;
 
-    // 1. Indexation des composants normalisés
+    // 1. Indexation des composants normalisés (exact + insensible à la casse)
     const comps = new Map();
+    const compsLower = new Map();
     const compList = [];
     for (const rc of rawComps) {
       const c = {
@@ -3053,42 +3076,57 @@
         pins: {},
       };
       comps.set(c.id, c);
+      compsLower.set(c.id.toLowerCase(), c);
       compList.push(c);
     }
 
-    // Normalise les fils et repère les broches réellement câblées (ex: 3e entrée de porte ou CLK sur SR_FF)
+    const findComp = (id) => {
+      const k = String(id || "").trim();
+      return comps.get(k) || compsLower.get(k.toLowerCase()) || null;
+    };
+
+    // Normalise les fils et repère les broches réellement câblées (auto-attribue A/B/C/D sur portes si broche générique IN)
+    const gateAutoIdx = new Map();
+    const gatePinOrder = ["A", "B", "C", "D"];
     const wires = [];
     for (const rw of rawWires) {
       if (!rw || !rw.from || !rw.to) continue;
       const [fId, fPinRaw] = String(rw.from).split(".");
       const [tId, tPinRaw] = String(rw.to).split(".");
-      const fc = comps.get(String(fId || "").trim());
-      const tc = comps.get(String(tId || "").trim());
+      const fc = findComp(fId);
+      const tc = findComp(tId);
       if (!fc || !tc) continue;
-      const fPin = normalizeCircuitPin(fc.type, fPinRaw || "OUT");
-      const tPin = normalizeCircuitPin(tc.type, tPinRaw || "IN");
+      let fPin = normalizeCircuitPin(fc.type, fPinRaw || "OUT");
+      let tPin = normalizeCircuitPin(tc.type, tPinRaw || "IN");
+      if (fPin === "__AUTO_IN__") fPin = "Y";
+      if (tPin === "__AUTO_IN__") {
+        const curIdx = gateAutoIdx.get(tc.id) || 0;
+        tPin = gatePinOrder[Math.min(curIdx, gatePinOrder.length - 1)];
+        gateAutoIdx.set(tc.id, curIdx + 1);
+      }
       fc.usedPins.add(fPin);
       tc.usedPins.add(tPin);
       wires.push({ fromId: fc.id, fromPin: fPin, toId: tc.id, toPin: tPin, label: String(rw.label || "") });
     }
 
-    // Coordonnées pixels sur la grille Multisim
+    // Coordonnées pixels sur la grille Multisim (avec marges haut/bas généreuses pour ne jamais couper un rail)
     const minGx = compList.length ? Math.min(...compList.map((c) => c.gx)) : 1;
     const minGy = compList.length ? Math.min(...compList.map((c) => c.gy)) : 1;
     const maxGx = compList.length ? Math.max(...compList.map((c) => c.gx)) : 4;
     const maxGy = compList.length ? Math.max(...compList.map((c) => c.gy)) : 3;
 
     const colStep = 168;
-    const rowStep = 148;
-    const padLeft = 96;
-    const padTop = 76;
+    const rowStep = 152;
+    const padLeft = 104;
+    const ffOnTopRow = compList.some((c) => ["D_FF", "JK_FF", "T_FF", "SR_FF"].includes(c.type) && c.gy === minGy);
+    const padTop = ffOnTopRow ? 116 : 82;
 
     const gridToX = (gx) => padLeft + (gx - minGx) * colStep;
     const gridToY = (gy) => padTop + (gy - minGy) * rowStep;
 
-    const svgW = Math.max(540, padLeft + (maxGx - minGx) * colStep + 130);
-    const bottomWireAllowance = Math.max(70, Math.min(140, wires.length * 6 + 44));
-    const svgH = Math.max(300, padTop + (maxGy - minGy) * rowStep + bottomWireAllowance);
+    const svgW = Math.max(560, padLeft + (maxGx - minGx) * colStep + 140);
+    const bottomWireAllowance = Math.max(96, Math.min(180, wires.length * 7 + 58));
+    const svgH = Math.max(320, padTop + (maxGy - minGy) * rowStep + bottomWireAllowance);
 
     // 2. Calcul exact des coordonnées de broches + rendu des symboles Multisim/IEEE
     const compSvg = [];
@@ -3296,28 +3334,36 @@
     let upperTrackIdx = 0;
     let lowerTrackIdx = 0;
 
-    // Groupe les fils partant d'une même horloge pour dessiner un bus d'horloge propre avec nœuds de jonction
+    // Groupe les fils partant d'une même horloge OU d'une même source RESET/SET multi-cibles en bus propres avec nœuds de jonction
     const clkBySource = new Map();
+    const resetBusBySource = new Map();
     const otherWires = [];
     for (const w of wires) {
       const fc = comps.get(w.fromId);
-      const tc = comps.get(w.toId);
       if (fc?.type === "CLOCK" && w.toPin === "CLK") {
         if (!clkBySource.has(w.fromId)) clkBySource.set(w.fromId, []);
         clkBySource.get(w.fromId).push(w);
+      } else if (w.toPin === "RESET") {
+        const k = `${w.fromId}.${w.fromPin}`;
+        if (!resetBusBySource.has(k)) resetBusBySource.set(k, []);
+        resetBusBySource.get(k).push(w);
       } else {
         otherWires.push(w);
       }
     }
 
-    // 3A. Bus d'horloge (ligne horizontale rouge continue en bas + montées verticales vers chaque CLK)
+    const clampY = (y) => Math.max(16, Math.min(svgH - 16, y));
+    const resolveOutPin = (c, pinName) => c?.pins[pinName] || c?.pins.Q || c?.pins.Y || c?.pins.OUT || Object.values(c?.pins || {})[0] || null;
+    const resolveInPin = (c, pinName) => c?.pins[pinName] || c?.pins.CLK || c?.pins.D || c?.pins.J || c?.pins.A || c?.pins.IN || Object.values(c?.pins || {})[0] || null;
+
+    // 3A. Bus d'horloge (ligne horizontale rouge continue + montées/descentes vers chaque CLK)
     for (const [clkId, clkWires] of clkBySource.entries()) {
       const clkComp = comps.get(clkId);
       const srcPin = clkComp?.pins.OUT;
       if (!srcPin) continue;
       const busY = srcPin.y;
       const targets = clkWires
-        .map((w) => ({ w, p: comps.get(w.toId)?.pins[w.toPin] }))
+        .map((w) => ({ w, p: resolveInPin(comps.get(w.toId), w.toPin) }))
         .filter((t) => Boolean(t.p))
         .sort((a, b) => a.p.x - b.p.x);
       if (!targets.length) continue;
@@ -3334,12 +3380,42 @@
       });
     }
 
+    // 3A-bis. Bus RESET (ex: porte NAND/AND -> tous les CLR/RESET des bascules)
+    for (const [, rWires] of resetBusBySource.entries()) {
+      const first = rWires[0];
+      const fc = comps.get(first.fromId);
+      const p1 = resolveOutPin(fc, first.fromPin);
+      const targets = rWires
+        .map((w) => ({ w, p: resolveInPin(comps.get(w.toId), w.toPin) }))
+        .filter((t) => Boolean(t.p))
+        .sort((a, b) => a.p.x - b.p.x);
+      if (!p1 || !targets.length) continue;
+
+      const busY = clampY(Math.max(...targets.map((t) => t.p.y + 12), lowerLaneBase + (lowerTrackIdx++) * 12));
+      const exitX = p1.x + 12;
+      const minX = Math.min(exitX, targets[0].p.x);
+      const maxX = Math.max(exitX, targets[targets.length - 1].p.x);
+      drawPoly([[p1.x, p1.y], [exitX, p1.y], [exitX, busY]]);
+      drawPoly([[minX, busY], [maxX, busY]]);
+      if (exitX > minX && exitX < maxX) {
+        recordPoint(exitX, busY);
+        recordPoint(exitX, busY);
+      }
+      targets.forEach((t) => {
+        drawPoly([[t.p.x, busY], [t.p.x, t.p.y]]);
+        if (targets.length > 1 && t.p.x > minX && t.p.x < maxX) {
+          recordPoint(t.p.x, busY);
+          recordPoint(t.p.x, busY);
+        }
+      });
+    }
+
     // 3B. Autres connexions (étage-à-étage, sondes, boucles de rétroaction, bus DCD_HEX)
     for (const w of otherWires) {
       const fc = comps.get(w.fromId);
       const tc = comps.get(w.toId);
-      const p1 = fc?.pins[w.fromPin];
-      const p2 = tc?.pins[w.toPin];
+      const p1 = resolveOutPin(fc, w.fromPin);
+      const p2 = resolveInPin(tc, w.toPin);
       if (!p1 || !p2) continue;
 
       recordPoint(p1.x, p1.y);
@@ -3352,7 +3428,7 @@
           drawPoly([[p1.x, p1.y], [p2.x, p1.y], [p2.x, p2.y]]);
           recordPoint(p2.x, p1.y);
         } else {
-          const laneY = upperLaneBase - (upperTrackIdx++) * 10;
+          const laneY = clampY(upperLaneBase - (upperTrackIdx++) * 10);
           drawPoly([[p1.x, p1.y], [tapX, p1.y], [tapX, laneY], [p2.x, laneY], [p2.x, p2.y]]);
         }
         continue;
@@ -3361,17 +3437,15 @@
       // Cas 2 : liaison vers l'afficheur 7 segments DCD_HEX (routage propre par couloir bas ou haut sans couper les bascules)
       if (tc.type === "DCD_HEX") {
         const tapX = p1.x + 10 + (lowerTrackIdx % 2) * 5;
-        const laneY = lowerLaneBase + (lowerTrackIdx++) * 12;
+        const laneY = clampY(lowerLaneBase + (lowerTrackIdx++) * 12);
         drawPoly([[p1.x, p1.y], [tapX, p1.y], [tapX, laneY], [p2.x, laneY], [p2.x, p2.y]]);
         recordPoint(tapX, p1.y);
         continue;
       }
 
-      // Cas 3 : entrée verticale SET / RESET
-      if (w.toPin === "SET" || w.toPin === "RESET") {
-        const laneY = w.toPin === "SET"
-          ? Math.min(p2.y - 10, upperLaneBase - (upperTrackIdx++) * 10)
-          : Math.max(p2.y + 10, lowerLaneBase + (lowerTrackIdx++) * 11);
+      // Cas 3 : entrée verticale SET
+      if (w.toPin === "SET") {
+        const laneY = clampY(Math.min(p2.y - 10, upperLaneBase - (upperTrackIdx++) * 10));
         const exitX = p1.x + 10;
         drawPoly([[p1.x, p1.y], [exitX, p1.y], [exitX, laneY], [p2.x, laneY], [p2.x, p2.y]]);
         continue;
@@ -3388,9 +3462,12 @@
         continue;
       }
 
-      // Cas 5 : boucle de rétroaction droite -> gauche (ex: U4.Q -> U5.A) via couloir supérieur dégagé
+      // Cas 5 : boucle de rétroaction droite -> gauche (ex: U4.Q -> U5.A) via couloir supérieur ou inférieur dégagé
       if (p2.x <= p1.x + 4) {
-        const laneY = upperLaneBase - (upperTrackIdx++) * 11;
+        const useLower = p2.y > mainRowY + 40;
+        const laneY = useLower
+          ? clampY(lowerLaneBase + (lowerTrackIdx++) * 11)
+          : clampY(upperLaneBase - (upperTrackIdx++) * 11);
         const exitX = p1.x + 12;
         const entryX = p2.x - 14;
         drawPoly([[p1.x, p1.y], [exitX, p1.y], [exitX, laneY], [entryX, laneY], [entryX, p2.y], [p2.x, p2.y]]);
@@ -3398,9 +3475,9 @@
       }
 
       // Cas 6 : connexion longue gauche -> droite sautant des composants -> couloir bas ou haut dégagé
-      const laneY = p1.y >= mainRowY
-        ? lowerLaneBase + (lowerTrackIdx++) * 11
-        : upperLaneBase - (upperTrackIdx++) * 11;
+      const laneY = (p1.y >= mainRowY || p2.y > mainRowY + 40)
+        ? clampY(lowerLaneBase + (lowerTrackIdx++) * 11)
+        : clampY(upperLaneBase - (upperTrackIdx++) * 11);
       const exitX = p1.x + 12;
       const entryX = p2.x - 12;
       drawPoly([[p1.x, p1.y], [exitX, p1.y], [exitX, laneY], [entryX, laneY], [entryX, p2.y], [p2.x, p2.y]]);
