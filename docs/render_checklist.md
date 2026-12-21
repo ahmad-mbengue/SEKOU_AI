@@ -54,8 +54,11 @@ ROLLBACK;
 ```
 
 ## 3. Création sécurisée du tout premier `super_admin` (après déploiement du Lot 6)
-Exécuter **une seule fois** dans le Shell Render (aucun e-mail codé en dur dans le code source) :
-```bash
-php /var/www/scripts/bootstrap_super_admin.php --email="votre-email-verifie@domaine"
-```
-*(Le script refuse automatiquement de s'exécuter dès qu'au moins un `super_admin` actif existe en base.)*
+**Sans accès au Shell Render (plan gratuit — recommandé) :**
+1. Vérifiez que votre compte est déjà inscrit et **vérifié** sur l'application.
+2. Dans Render → Service `sekou-ai` → **Environment**, ajoutez temporairement la variable :
+   - `BOOTSTRAP_SUPER_ADMIN_EMAIL` = votre adresse e-mail vérifiée.
+3. Cliquez sur **Save, rebuild, and deploy** : au démarrage, `Backend/init_db.php` promeut votre compte uniquement s'il y a `0` `super_admin` actif en base, journalise l'opération dans `admin_audit_logs` et se verrouille définitivement.
+4. Une fois connecté en `super_admin`, **supprimez** la variable `BOOTSTRAP_SUPER_ADMIN_EMAIL` de Render.
+
+*(Alternative avec Shell Render ou External Database URL : `php /var/www/scripts/bootstrap_super_admin.php --email="votre-email-verifie@domaine"`.)*
