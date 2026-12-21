@@ -14,7 +14,7 @@ final class SekouOrchestrator {
 
     public const AGENT_DIRECTIVES = [
         'direct'             => '',
-        'academic_rag'       => "Mode Agent Académique ESP : appuie-toi strictement sur les extraits <esp_knowledge_base> fournis, cite précisément document/page/section, et signale explicitement toute information absente des supports.",
+        'academic_rag'       => "Mode Agent Académique ESP : appuie-toi en priorité sur les extraits <esp_knowledge_base> fournis et cite précisément document/page/section. Si l'étudiant demande un logigramme, un organigramme ou un diagramme d'un concept/protocole/procédure issu des supports (même si le support est purement textuel), génère-le directement avec le moteur graphique adapté (```mermaid flowchart TD/sequenceDiagram, etc.) sans jamais refuser.",
         'code_tech'          => "Mode Agent Code & Architecture : produis un code propre, compilable, commenté, analyse la complexité et propose des diagrammes Mermaid propres uniquement si demandés.",
         'math_science'       => "Mode Agent Mathématiques & Sciences : rédige chaque étape rigoureusement, vérifie les calculs et utilise exclusivement des délimiteurs LaTeX/KaTeX valides.",
         'document_redaction' => "Mode Agent Analyse & Rédaction : structure clairement la synthèse, compare rigoureusement les éléments fournis (CV, lettres, documents multiples) sans inventer de faits.",

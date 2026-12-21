@@ -354,6 +354,10 @@ function rag_build_tsquery(string $question): string {
         'exemple', 'exemples', 'exercice', 'exercices', 'simple', 'simplement',
         'debut', 'compris', 'reprends', 'suite', 'premier', 'premiere',
         'deuxieme', 'second', 'seconde', 'deux', 'ensuite', 'apres',
+        'fais', 'faire', 'fait', 'cree', 'creer', 'dessine', 'dessiner', 'genere', 'generer',
+        'montre', 'montrant', 'montrer', 'marche', 'fonctionne', 'fonctionnement',
+        'logigramme', 'organigramme', 'diagramme', 'schema', 'schéma', 'flowchart', 'mermaid',
+        'document', 'documents', 'fichier', 'fichiers', 'base', 'esp', 'cours', 'support', 'trouvant',
     ];
 
     $words = preg_split('/[^\p{L}\p{N}]+/u', mb_strtolower($question), -1, PREG_SPLIT_NO_EMPTY) ?: [];

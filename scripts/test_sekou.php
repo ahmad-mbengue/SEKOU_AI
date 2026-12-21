@@ -712,5 +712,20 @@ assert_true(
     'Classification logigramme sur document : directive bi-modale (électronique [[SEKOU_CIRCUIT]] OU processus Mermaid ISO 5807)'
 );
 
+$sshPrompt = 'Fais-moi un logigramme montrant comment marche le protocole SSH (se trouvant dans la base ESP)';
+$sshTsQuery = rag_build_tsquery($sshPrompt);
+$plSsh = PluginRegistry::runEnabledPlugins(
+    null,
+    ['id' => 1, 'preferences_json' => ['enabled_plugins' => ['digital_circuit' => true, 'packet_tracer' => true]]],
+    $sshPrompt
+);
+$sshPluginIds = array_map(static fn($p) => $p['id'], $plSsh['used_plugins']);
+assert_true(
+    strpos($sshTsQuery, 'ssh:*') !== false
+        && strpos($sshTsQuery, 'logigramme') === false
+        && !in_array('digital_circuit', $sshPluginIds, true),
+    'Cas réel logigramme SSH : requête RAG ciblée sur ssh/protocole (0 bruit) et plugin Électronique non forcé'
+);
+
 echo "\nRésultat : $passed réussi(s), $failed échoué(s).\n";
 exit($failed > 0 ? 1 : 0);
