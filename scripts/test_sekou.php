@@ -634,5 +634,22 @@ assert_true(
     'Plugin Électronique Numérique : déclenché sur demande de branchement bascules/portes'
 );
 
+$plCircuitFollowup = PluginRegistry::runEnabledPlugins(
+    null,
+    ['id' => 1, 'preferences_json' => ['enabled_plugins' => ['digital_circuit' => true]]],
+    'Refais le schema',
+    ['active_topic' => 'Compteur modulo 10 avec bascules JK et porte NAND']
+);
+assert_true(
+    !empty($plCircuitFollowup['used_plugins']) && ($plCircuitFollowup['used_plugins'][0]['id'] ?? '') === 'digital_circuit',
+    'Plugin Électronique Numérique : déclenché aussi sur suivi court ("Refais le schema") grâce au contexte'
+);
+
+$vizFollowup = sekou_classify_visualization_intent('Refais le schema', 'chat', [], 'Compteur modulo 10 avec bascules JK');
+assert_true(
+    $vizFollowup['intent'] === 'diagram' && strpos($vizFollowup['directive'], '[[SEKOU_CIRCUIT]]') !== false,
+    'Classification visualisation : suivi "Refais le schema" sur compteur JK route vers [[SEKOU_CIRCUIT]] (pas Mermaid)'
+);
+
 echo "\nRésultat : $passed réussi(s), $failed échoué(s).\n";
 exit($failed > 0 ? 1 : 0);

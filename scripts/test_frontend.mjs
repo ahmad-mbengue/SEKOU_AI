@@ -548,6 +548,43 @@ assertTrue(
     ["AND2", "OR2", "NOR2", "NAND2", "XOR2", "XNOR2", "JK_FF", "T_FF", "SR_FF"].every((tok) => allGatesSvg.includes(tok)),
     "Tous les composants (JK_FF, T_FF, SR_FF, AND, NAND, OR, NOR, XOR, XNOR) rendus proprement"
   );
+
+  // Vérifie la résilience face aux formats JSON alternatifs (nodes/edges, coordonnées en pixels, fan-out, fences ```json)
+  const altContainer = new FakeElement("div");
+  const altSpec = {
+    name: "Compteur Modulo 10 (Format Alternatif)",
+    nodes: [
+      { id: "CLK1", kind: "CLOCK", x: 50, y: 300, label: "1 Hz" },
+      { id: "FF0", kind: "JK", x: 200, y: 180 },
+      { id: "FF1", kind: "JK", x: 360, y: 180 },
+      { id: "G1", kind: "NAND", x: 520, y: 300 },
+    ],
+    edges: [
+      { source: "CLK1.OUT", target: ["FF0.CLK", "FF1.CLK"] },
+      { from: "FF0", from_pin: "Q", to: "G1", to_pin: "A" },
+      { from: "FF1", from_pin: "Q", to: "G1", to_pin: "B" },
+      { from: "G1.Y", to: ["FF0.RESET", "FF1.RESET"] },
+    ],
+  };
+  sandbox.SekouMarkdown.renderFormattedText(
+    altContainer,
+    "[[SEKOU_CIRCUIT]]\n```json\n" + JSON.stringify(altSpec) + "\n```\n[[/SEKOU_CIRCUIT]]",
+    true
+  );
+  const altStage = altContainer.findAll((el) => el.className.includes("circuit-stage"))[0];
+  const altSvg = altStage?.innerHTML || "";
+  assertTrue(
+    altSvg.includes("<svg") && altSvg.includes("JK_FF") && altSvg.includes("NAND2") && altSvg.includes("#dc2626"),
+    "Schéma [[SEKOU_CIRCUIT]] tolère nodes/edges, pixels x/y, fan-out tableau et fences ```json"
+  );
+
+  // Vérifie qu'un JSON vide n'affiche JAMAIS un cadre blanc vide silencieux
+  const emptyCard = sandbox.SekouVisuals.createDigitalCircuitCard({ title: "Vide" });
+  const emptyFb = emptyCard.findAll((el) => el.className === "mermaid-fallback");
+  assertTrue(
+    emptyFb.length === 1 && emptyFb[0].textContent.includes("Aucun composant exploitable"),
+    "Schéma [[SEKOU_CIRCUIT]] vide affiche un message explicite au lieu d'un cadre blanc vide"
+  );
 }
 
 console.log(`\nRésultat Frontend : ${passed} réussi(s), ${failed} échoué(s).`);

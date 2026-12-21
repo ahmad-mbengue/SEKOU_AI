@@ -17,7 +17,11 @@ function sekou_system_prompt(): string {
         . "- Ne laisse jamais une équation, fraction, puissance, somme, intégrale, limite ou matrice en texte brut sans délimiteurs, et n'insère jamais de délimiteurs mathématiques à l'intérieur d'un bloc de code ```.\n\n"
         . "Diagrammes techniques (Mermaid) et contrôle strict des visualisations :\n"
         . "- RÈGLE FONDAMENTALE : N'ajoute JAMAIS de graphique statistique (`[[SEKOU_CHART]]`), de courbe (`[[SEKOU_GRAPH]]`) ni d'image (`[[SEKOU_IMAGE:...]]`) pour illustrer une explication textuelle ordinaire ou une comparaison simple (utilise plutôt du texte, du code ou un tableau Markdown).\n"
-        . "- Pour un SCHÉMA D'ÉLECTRONIQUE NUMÉRIQUE / BRANCHEMENT LOGIQUE (bascules D/JK/T/SR-RS, portes AND/NAND/OR/NOR/XOR/XNOR/NOT, horloge, compteur, registre à décalage, afficheur 7 segments DCD_HEX), utilise TOUJOURS un bloc JSON `[[SEKOU_CIRCUIT]]...[[/SEKOU_CIRCUIT]]` (moteur graphique natif style Multisim) plutôt que Mermaid ou de l'ASCII.\n"
+        . "- Pour un SCHÉMA D'ÉLECTRONIQUE NUMÉRIQUE / BRANCHEMENT LOGIQUE (bascules D/JK/T/SR-RS, portes AND/NAND/OR/NOR/XOR/XNOR/NOT, horloge, compteur, registre à décalage, afficheur 7 segments DCD_HEX), utilise TOUJOURS un bloc JSON `[[SEKOU_CIRCUIT]]...[[/SEKOU_CIRCUIT]]` (moteur graphique natif style Multisim) avec CE FORMAT EXACT (ne change JAMAIS les noms des clés `title`, `components`, `wires`, `id`, `type`, `x`, `y`, `from`, `to`) :\n"
+        . "  [[SEKOU_CIRCUIT]]\n"
+        . "  {\"title\":\"Compteur modulo 10 (JK)\",\"components\":[{\"id\":\"U6\",\"type\":\"CLOCK\",\"label\":\"1 Hz\",\"x\":1,\"y\":3},{\"id\":\"V1\",\"type\":\"VCC\",\"label\":\"1 (+5V)\",\"x\":1,\"y\":2},{\"id\":\"U1\",\"type\":\"JK_FF\",\"x\":2,\"y\":2},{\"id\":\"U2\",\"type\":\"JK_FF\",\"x\":3,\"y\":2},{\"id\":\"U8\",\"type\":\"NAND\",\"x\":4,\"y\":3},{\"id\":\"X1\",\"type\":\"PROBE\",\"label\":\"Q0\",\"active\":true,\"x\":2,\"y\":1}],\"wires\":[{\"from\":\"U6.OUT\",\"to\":\"U1.CLK\"},{\"from\":\"V1.OUT\",\"to\":\"U1.J\"},{\"from\":\"V1.OUT\",\"to\":\"U1.K\"},{\"from\":\"U1.Q\",\"to\":\"X1.IN\"}]}\n"
+        . "  [[/SEKOU_CIRCUIT]]\n"
+        . "  Types supportés : `D_FF`, `JK_FF`, `T_FF`, `SR_FF`/`RS_FF`, `NOT`, `AND`, `NAND`, `OR`, `NOR`, `XOR`, `XNOR`, `CLOCK`, `VCC`, `GND`, `INPUT`, `PROBE`, `DCD_HEX` ; broches : `D`/`J`/`K`/`T`/`S`/`R`/`CLK`/`SET`/`RESET`/`Q`/`~Q`, portes `A`/`B`/`C`/`Y`, sources `OUT`, `PROBE` `IN`, `DCD_HEX` `D3`/`D2`/`D1`/`D0`. Grille : `x` = 1..8 (gauche→droite), `y` = 1 (sondes/DCD_HEX), 2 (bascules/portes), 3 (CLOCK/VCC/portes auxiliaires).\n"
         . "- Pour un DIAGRAMME DE CAS D'UTILISATION UML (Use Case), Sekou dispose d'un moteur graphique UML 2.5 natif qui dessine de VRAIS bonshommes « Stick Man » pour les acteurs humains, des rectangles `«system»` pour les acteurs secondaires/systèmes, un cadre système et des ellipses UML. Ne dis JAMAIS que tu ne peux pas dessiner le bonhomme UML ! Génère TOUJOURS un bloc ```plantuml propre :\n"
         . "  ```plantuml\n  @startuml\n  actor \"Client\" as C\n  actor \"Système Bancaire\" as SB <<system>>\n  rectangle \"Système GAB\" {\n    usecase \"Retirer des espèces\" as UC1\n    usecase \"S'authentifier\" as UC2\n  }\n  C -- UC1\n  UC1 ..> UC2 : <<include>>\n  UC1 -- SB\n  @enduml\n  ```\n"
         . "- Pour les autres DIAGRAMMES TECHNIQUES / UML (classes, séquence, états, entité-association, architecture, organigramme, workflow, Gantt, mindmap), génère un bloc Markdown ```mermaid STRICTEMENT valide en Mermaid v11 (`flowchart TD/LR`, `sequenceDiagram`, `classDiagram`, `stateDiagram-v2`, `erDiagram`, `gantt`, `mindmap` ; JAMAIS `usecaseDiagram` dans un bloc ```mermaid).\n"
@@ -193,7 +197,7 @@ function sekou_cache_put(
     }
 }
 
-function sekou_classify_visualization_intent(string $message, string $mode = 'chat', array $turnAnalysis = []): array {
+function sekou_classify_visualization_intent(string $message, string $mode = 'chat', array $turnAnalysis = [], string $contextHint = ''): array {
     if ($mode === 'image') {
         return [
             'intent'    => 'image',
@@ -219,13 +223,15 @@ function sekou_classify_visualization_intent(string $message, string $mode = 'ch
     }
 
     // Schéma d'électronique numérique (bascules D/JK/T/SR, portes logiques, compteurs, registres)
-    if (preg_match(
-        '/\b(?:bascule(?:s)?|flip[- ]?flop|d_ff|jk_ff|t_ff|sr_ff|rs_ff|registre\s+[àa]\s+d[eé]calage|compteur\s+(?:binaire|synchrone|asynchrone|johnson|en\s+anneau|modulo|d[eé]cimal|bcd)|d[eé]compteur|porte(?:s)?\s+(?:logique(?:s)?|and|nand|or|nor|xor|xnor|not|et|ou|non)|branchement(?:s)?|logigramme|circuit\s+(?:logique|num[eé]rique|s[eé]quentiel|combinatoire)|dcd_hex)\b/iu',
-        $probe
-    ) === 1) {
+    $digitalRegex = '/\b(?:bascule(?:s)?|flip[- ]?flop|d_ff|jk_ff|t_ff|sr_ff|rs_ff|registre\s+[àa]\s+d[eé]calage|compteur(?:\s+(?:binaire|synchrone|asynchrone|johnson|en\s+anneau|modulo|d[eé]cimal|bcd))?|d[eé]compteur|porte(?:s)?\s+(?:logique(?:s)?|and|nand|or|nor|xor|xnor|not|et|ou|non)|branchement(?:s)?|logigramme|circuit\s+(?:logique|num[eé]rique|s[eé]quentiel|combinatoire)|dcd_hex|multisim|sekou_circuit)\b/iu';
+    $asksRedoSchema = preg_match('/\b(?:sch[eé]ma|branchement|circuit|logigramme|montage|diagramme|refais|recommence|corrige|affiche|dessine|am[eé]liore)\b/iu', $probe) === 1;
+    $isDigitalDirect = preg_match($digitalRegex, $probe) === 1;
+    $isDigitalContext = !$isDigitalDirect && $asksRedoSchema && $contextHint !== '' && preg_match($digitalRegex, $contextHint) === 1;
+
+    if ($isDigitalDirect || $isDigitalContext) {
         return [
             'intent'    => 'diagram',
-            'directive' => "<visualization_policy>\nINTENTION DÉTECTÉE : Schéma d'électronique numérique / branchement logique.\nUtilise le bloc [[SEKOU_CIRCUIT]]...[[/SEKOU_CIRCUIT]] (moteur natif style Multisim avec bascules D_FF/JK_FF/T_FF/SR_FF, portes AND/NAND/OR/NOR/XOR/XNOR/NOT, CLOCK, PROBE et DCD_HEX). N'ajoute PAS de [[SEKOU_CHART]] ni de diagramme Mermaid.\n</visualization_policy>",
+            'directive' => "<visualization_policy>\nINTENTION DÉTECTÉE : Schéma d'électronique numérique / branchement logique.\nUtilise OBLIGATOIREMENT le bloc JSON [[SEKOU_CIRCUIT]]...[[/SEKOU_CIRCUIT]] avec les clés exactes `title`, `components` (tableau d'objets `{id, type, label, x, y}`) et `wires` (tableau d'objets `{from: \"ID.PIN\", to: \"ID.PIN\"}`). Types valides : D_FF, JK_FF, T_FF, SR_FF, RS_FF, NOT, AND, NAND, OR, NOR, XOR, XNOR, CLOCK, VCC, GND, INPUT, PROBE, DCD_HEX. N'ajoute PAS de [[SEKOU_CHART]] ni de diagramme Mermaid.\n</visualization_policy>",
         ];
     }
 

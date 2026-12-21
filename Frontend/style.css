@@ -851,11 +851,11 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
 .math-tool-btn:hover { background: var(--surface-hover); }
 
 /* ===== KaTeX, Code Blocks, Tables & Diagrammes Mermaid ===== */
-.md-math-inline { display: inline-block; max-width: 100%; vertical-align: middle; overflow-x: auto; }
+.md-math-inline { display: inline; max-width: 100%; overflow: visible; }
 .md-math-block {
   margin: 6px 0; padding: 10px 14px; border-radius: 12px;
   background: var(--panel); border: 1px solid var(--line);
-  overflow-x: auto; text-align: center;
+  overflow-x: auto; overflow-y: hidden; text-align: center;
 }
 .md-math-block .katex-display { margin: 0; }
 .md-math-fallback, .md-math-fallback-block {
@@ -1758,6 +1758,9 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
   padding: 10px !important;
 }
 .circuit-svg {
+  width: 100%;
+  max-width: 100%;
+  height: auto;
   border-radius: 8px;
 }
 

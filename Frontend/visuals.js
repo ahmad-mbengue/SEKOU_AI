@@ -2860,42 +2860,199 @@
       .join("");
   }
 
-  function renderDigitalCircuitSvg(spec) {
-    const rawComps = Array.isArray(spec?.components) ? spec.components : [];
-    const rawWires = Array.isArray(spec?.wires) ? spec.wires : [];
+  function normalizeCircuitEndpoint(endpoint, fallbackPin) {
+    if (!endpoint) return null;
+    if (typeof endpoint === "string") {
+      const s = endpoint.trim();
+      if (!s) return null;
+      const sepIdx = s.indexOf(".") !== -1 ? s.indexOf(".") : s.indexOf(":");
+      if (sepIdx !== -1) {
+        return { id: s.slice(0, sepIdx).trim(), pin: s.slice(sepIdx + 1).trim() || fallbackPin || "" };
+      }
+      return { id: s, pin: String(fallbackPin || "").trim() };
+    }
+    if (typeof endpoint === "object") {
+      const id = String(endpoint.id || endpoint.component || endpoint.node || endpoint.ref || "").trim();
+      const pin = String(endpoint.pin || endpoint.port || endpoint.terminal || fallbackPin || "").trim();
+      return id ? { id, pin } : null;
+    }
+    return null;
+  }
 
-    // 1. Normalisation & auto-placement sur grille si x/y omis
-    let autoCol = 1;
+  function normalizeCircuitSpec(rawSpec) {
+    let s = rawSpec && typeof rawSpec === "object" ? rawSpec : {};
+    if (!Array.isArray(s.components)) {
+      if (s.circuit && typeof s.circuit === "object") s = s.circuit;
+      else if (s.schematic && typeof s.schematic === "object") s = s.schematic;
+      else if (s.diagram && typeof s.diagram === "object") s = s.diagram;
+    }
+
+    const title = String(s.title || s.name || s.circuit_name || s.label || "Schéma d'électronique numérique").trim();
+
+    // Extraction tolérante des composants (components / nodes / elements / parts / groupes séparés)
+    const rawItems = [];
+    const primaryList = s.components || s.nodes || s.elements || s.parts || s.chips || s.ics || s.devices;
+    if (Array.isArray(primaryList)) {
+      rawItems.push(...primaryList);
+    } else if (primaryList && typeof primaryList === "object") {
+      Object.entries(primaryList).forEach(([k, v]) => {
+        if (v && typeof v === "object") rawItems.push({ id: v.id || k, ...v });
+      });
+    }
+
+    const groupedAliases = [
+      [s.clocks || s.sources, "CLOCK"],
+      [s.inputs, "INPUT"],
+      [s.flip_flops || s.flipFlops || s.bascules, "JK_FF"],
+      [s.gates || s.portes, "NAND"],
+      [s.probes || s.leds || s.outputs, "PROBE"],
+      [s.displays, "DCD_HEX"],
+    ];
+    for (const [grp, defaultType] of groupedAliases) {
+      if (Array.isArray(grp)) {
+        grp.forEach((item) => {
+          if (item && typeof item === "object") rawItems.push({ type: defaultType, ...item });
+        });
+      }
+    }
+
+    // Normalisation de chaque composant
+    let seqId = 1;
+    const normComps = [];
+    for (const rc of rawItems) {
+      if (!rc || typeof rc !== "object") continue;
+      const id = String(rc.id || rc.ref || rc.designator || rc.name || `U${seqId++}`).trim();
+      const rawType = String(rc.type || rc.component || rc.kind || rc.gate || rc.model || rc.subtype || "").trim();
+      const pos = rc.position || rc.pos || {};
+      const xRaw = rc.x ?? pos.x ?? rc.col ?? rc.column;
+      const yRaw = rc.y ?? pos.y ?? rc.row;
+      const gx = Number(xRaw);
+      const gy = Number(yRaw);
+      normComps.push({
+        id,
+        type: normalizeCircuitCompType(rawType),
+        rawType,
+        type_label: String(rc.type_label || "").trim(),
+        label: rc.label !== undefined ? String(rc.label) : (rc.text !== undefined ? String(rc.text) : ""),
+        value: rc.value !== undefined ? String(rc.value) : "0",
+        active: Boolean(rc.active || rc.on || rc.state === 1 || rc.state === true),
+        x: Number.isFinite(gx) ? gx : NaN,
+        y: Number.isFinite(gy) ? gy : NaN,
+      });
+    }
+
+    // Si le LLM a fourni des coordonnées en pixels (ex: x=200, y=150), on les quantifie proprement en grille 1..N
+    const finiteXs = normComps.map((c) => c.x).filter(Number.isFinite);
+    const finiteYs = normComps.map((c) => c.y).filter(Number.isFinite);
+    const quantizeAxis = (vals, tol = 28) => {
+      const sorted = [...vals].sort((a, b) => a - b);
+      const buckets = [];
+      for (const v of sorted) {
+        if (!buckets.length || Math.abs(v - buckets[buckets.length - 1]) > tol) {
+          buckets.push(v);
+        }
+      }
+      return (v) => {
+        let bestIdx = 0;
+        let bestDist = Infinity;
+        buckets.forEach((b, idx) => {
+          const d = Math.abs(v - b);
+          if (d < bestDist) {
+            bestDist = d;
+            bestIdx = idx;
+          }
+        });
+        return bestIdx + 1;
+      };
+    };
+    if (finiteXs.length && Math.max(...finiteXs) > 16) {
+      const mapX = quantizeAxis(finiteXs);
+      normComps.forEach((c) => {
+        if (Number.isFinite(c.x)) c.x = mapX(c.x);
+      });
+    }
+    if (finiteYs.length && Math.max(...finiteYs) > 12) {
+      const mapY = quantizeAxis(finiteYs);
+      normComps.forEach((c) => {
+        if (Number.isFinite(c.y)) c.y = mapY(c.y);
+      });
+    }
+
+    // Auto-placement propre + anti-collision si x/y manquent ou se chevauchent
+    const occupied = new Set();
+    let autoRowCol = { 1: 2, 2: 1, 3: 1 };
+    for (const c of normComps) {
+      if (!Number.isFinite(c.y) || c.y <= 0) {
+        if (c.type === "PROBE" || c.type === "DCD_HEX") c.y = 1;
+        else if (c.type === "CLOCK" || c.type === "VCC" || c.type === "GND") c.y = 3;
+        else c.y = 2;
+      }
+      if (!Number.isFinite(c.x) || c.x <= 0) {
+        const rowKey = Math.round(c.y);
+        c.x = autoRowCol[rowKey] || 1;
+        autoRowCol[rowKey] = c.x + 1;
+      }
+      while (occupied.has(`${Math.round(c.x * 2)},${Math.round(c.y * 2)}`)) {
+        c.x += 1;
+      }
+      occupied.add(`${Math.round(c.x * 2)},${Math.round(c.y * 2)}`);
+    }
+
+    // Extraction tolérante des fils (wires / connections / edges / links / netlist + fan-out array)
+    const rawWires = Array.isArray(s.wires) ? s.wires
+      : (Array.isArray(s.connections) ? s.connections
+        : (Array.isArray(s.edges) ? s.edges
+          : (Array.isArray(s.links) ? s.links
+            : (Array.isArray(s.netlist) ? s.netlist
+              : (Array.isArray(s.cables) ? s.cables : [])))));
+
+    const normWires = [];
+    for (const rw of rawWires) {
+      if (!rw || typeof rw !== "object") continue;
+      const fromRaw = rw.from ?? rw.source ?? rw.src ?? rw.start;
+      const toRaw = rw.to ?? rw.target ?? rw.dst ?? rw.end;
+      const fromPin = rw.from_pin ?? rw.fromPin ?? rw.source_pin ?? rw.sourcePin ?? rw.src_pin ?? "";
+      const toPin = rw.to_pin ?? rw.toPin ?? rw.target_pin ?? rw.targetPin ?? rw.dst_pin ?? "";
+      const fromEp = normalizeCircuitEndpoint(fromRaw, fromPin);
+      if (!fromEp) continue;
+
+      const targets = Array.isArray(toRaw) ? toRaw : [toRaw];
+      for (const tgt of targets) {
+        const toEp = normalizeCircuitEndpoint(tgt, toPin);
+        if (!toEp) continue;
+        normWires.push({
+          from: fromEp.pin ? `${fromEp.id}.${fromEp.pin}` : fromEp.id,
+          to: toEp.pin ? `${toEp.id}.${toEp.pin}` : toEp.id,
+          label: String(rw.label || ""),
+        });
+      }
+    }
+
+    return { title, components: normComps, wires: normWires };
+  }
+
+  function renderDigitalCircuitSvg(spec) {
+    const normalized = normalizeCircuitSpec(spec);
+    const rawComps = normalized.components;
+    const rawWires = normalized.wires;
+
+    // 1. Indexation des composants normalisés
     const comps = new Map();
     const compList = [];
     for (const rc of rawComps) {
-      if (!rc || !rc.id) continue;
-      const id = String(rc.id).trim();
-      const type = normalizeCircuitCompType(rc.type);
-      const rawTypeLabel = String(rc.type_label || rc.rawType || "").trim();
-      let gx = Number(rc.x);
-      let gy = Number(rc.y);
-      if (!Number.isFinite(gx) || gx <= 0) {
-        gx = autoCol++;
-      }
-      if (!Number.isFinite(gy) || gy <= 0) {
-        if (type === "PROBE" || type === "DCD_HEX") gy = 1;
-        else if (type === "CLOCK" || type === "VCC" || type === "GND") gy = 3;
-        else gy = 2;
-      }
       const c = {
-        id,
-        type,
-        displayType: rawTypeLabel || (type === "SR_FF" && /RS/i.test(String(rc.type || "")) ? "RS_FF" : type),
-        label: rc.label !== undefined ? String(rc.label) : "",
-        value: rc.value !== undefined ? String(rc.value) : "0",
-        active: Boolean(rc.active),
-        gx,
-        gy,
+        id: rc.id,
+        type: rc.type,
+        displayType: rc.type_label || (rc.type === "SR_FF" && /RS/i.test(String(rc.rawType || "")) ? "RS_FF" : rc.type),
+        label: rc.label,
+        value: rc.value,
+        active: rc.active,
+        gx: rc.x,
+        gy: rc.y,
         usedPins: new Set(),
         pins: {},
       };
-      comps.set(id, c);
+      comps.set(c.id, c);
       compList.push(c);
     }
 
@@ -3272,8 +3429,10 @@
   }
 
   function createDigitalCircuitCard(spec) {
-    const title = String(spec?.title || "Schéma d'électronique numérique");
-    const svgMarkup = renderDigitalCircuitSvg(spec);
+    const normalized = normalizeCircuitSpec(spec);
+    const title = normalized.title || "Schéma d'électronique numérique";
+    const hasComponents = normalized.components.length > 0;
+    const svgMarkup = hasComponents ? renderDigitalCircuitSvg(normalized) : "";
     const jsonSource = JSON.stringify(spec, null, 2);
 
     const card = document.createElement("div");
@@ -3287,7 +3446,9 @@
     hTitle.textContent = title;
     const hSub = document.createElement("div");
     hSub.className = "viz-subtitle";
-    hSub.textContent = "Électronique Numérique · Schéma Multisim / IEEE";
+    hSub.textContent = hasComponents
+      ? `Électronique Numérique · ${normalized.components.length} composants · ${normalized.wires.length} connexions`
+      : "Électronique Numérique · Schéma Multisim / IEEE";
     titles.append(hTitle, hSub);
 
     const actions = document.createElement("div");
@@ -3312,19 +3473,30 @@
     pngBtn.className = "mermaid-act-pill";
     pngBtn.textContent = "PNG";
 
-    actions.append(expandBtn, codeBtn, svgBtn, pngBtn);
+    if (hasComponents) {
+      actions.append(expandBtn, codeBtn, svgBtn, pngBtn);
+    } else {
+      actions.append(codeBtn);
+    }
     head.append(titles, actions);
     card.appendChild(head);
 
     const stage = document.createElement("div");
     stage.className = "mermaid-stage circuit-stage";
-    stage.innerHTML = svgMarkup;
+    if (hasComponents) {
+      stage.innerHTML = svgMarkup;
+    } else {
+      const fb = document.createElement("div");
+      fb.className = "mermaid-fallback";
+      fb.textContent = "Aucun composant exploitable n'a été fourni dans ce schéma. Clique sur « Netlist » pour inspecter les données ou demande à Sekou de régénérer le schéma.";
+      stage.appendChild(fb);
+    }
     card.appendChild(stage);
 
     const touchHint = document.createElement("div");
     touchHint.className = "diagram-touch-hint";
     touchHint.textContent = "Glisse ↔ pour parcourir · Appuie sur le schéma pour zoomer";
-    card.appendChild(touchHint);
+    if (hasComponents) card.appendChild(touchHint);
 
     let tapStart = null;
     stage.addEventListener("touchstart", (e) => {
@@ -3373,6 +3545,7 @@
     createPlantUmlCard,
     createQuizCard,
     createDigitalCircuitCard,
+    normalizeCircuitSpec,
     renderDigitalCircuitSvg,
     sanitizeMermaidCode,
     parseUseCaseModel,

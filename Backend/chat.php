@@ -83,9 +83,16 @@ if (empty($currentParts)) {
 $pdo       = db();
 $exists    = check_access($convId, $uid);
 $memoryCtx = sekou_prepare_conversation_context($pdo, $convId, $uid, $message, $config, $exists, 14);
-$history   = $memoryCtx['history_all'];
+$history      = $memoryCtx['history_all'];
 $turnAnalysis = $memoryCtx['turn_analysis'];
-$vizPolicy    = sekou_classify_visualization_intent($message, $mode, $turnAnalysis);
+$activeTopic  = (string) ($memoryCtx['conv_state']['active_topic'] ?? '');
+$recentHistorySlice = array_slice($history, -4);
+$vizCtxParts  = array_filter([
+    $activeTopic,
+    (string) ($turnAnalysis['rag_query'] ?? ''),
+    ...array_map(static fn($h) => mb_substr((string) ($h['content'] ?? ''), 0, 400), $recentHistorySlice),
+]);
+$vizPolicy    = sekou_classify_visualization_intent($message, $mode, $turnAnalysis, implode("\n", $vizCtxParts));
 
 // Vérification du cache FAQ AVANT le RAG (M-03 : évite appel Gemini Embeddings inutile sur hit cache)
 $department   = DocumentAccessGuard::norm($user['department'] ?? '');
@@ -129,8 +136,11 @@ if ($cached !== null) {
     // Exécution des plugins natifs activés par l'utilisateur (et autorisés par le Super Admin)
     if ($message !== '' && $mode !== 'image') {
         $pluginRes = PluginRegistry::runEnabledPlugins($pdo, $user, $message, [
-            'files' => $files,
-            'mode'  => $mode,
+            'files'        => $files,
+            'mode'         => $mode,
+            'active_topic' => $activeTopic,
+            'rag_query'    => (string) ($turnAnalysis['rag_query'] ?? ''),
+            'history'      => $recentHistorySlice,
         ]);
         $pluginBlocks = $pluginRes['blocks'] ?? [];
         $pluginsUsed  = $pluginRes['used_plugins'] ?? [];

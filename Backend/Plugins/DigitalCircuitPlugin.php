@@ -20,10 +20,34 @@ final class DigitalCircuitPlugin implements SekouPluginInterface {
     }
 
     public function shouldTrigger(string $message, array $context = []): bool {
-        return preg_match(
-            '/\b(?:bascule(?:s)?|flip[- ]?flop|d_ff|jk_ff|t_ff|sr_ff|rs_ff|registre\s+[àa]\s+d[eé]calage|compteur\s+(?:binaire|synchrone|asynchrone|johnson|en\s+anneau|modulo|d[eé]cimal|bcd)|d[eé]compteur|porte(?:s)?\s+(?:logique(?:s)?|and|nand|or|nor|xor|xnor|not|et|ou|non)|branchement(?:s)?|logigramme|circuit\s+(?:logique|num[eé]rique|s[eé]quentiel|combinatoire)|dcd_hex|7\s*segments?|additionneur|multiplexeur|d[eé]codeur)\b/iu',
-            $message
-        ) === 1;
+        $digitalRegex = '/\b(?:bascule(?:s)?|flip[- ]?flop|d_ff|jk_ff|t_ff|sr_ff|rs_ff|registre\s+[àa]\s+d[eé]calage|compteur(?:\s+(?:binaire|synchrone|asynchrone|johnson|en\s+anneau|modulo|d[eé]cimal|bcd))?|d[eé]compteur|porte(?:s)?\s+(?:logique(?:s)?|and|nand|or|nor|xor|xnor|not|et|ou|non)|branchement(?:s)?|logigramme|circuit\s+(?:logique|num[eé]rique|s[eé]quentiel|combinatoire)|dcd_hex|7\s*segments?|additionneur|multiplexeur|d[eé]codeur|multisim|sekou_circuit)\b/iu';
+        if (preg_match($digitalRegex, $message) === 1) {
+            return true;
+        }
+
+        // Suivi conversationnel ("Refais le schema", "Corrige le schéma", "Dessine le montage", etc.)
+        if (preg_match('/\b(?:sch[eé]ma|branchement|circuit|logigramme|montage|diagramme|refais|recommence|corrige|affiche|dessine|am[eé]liore)\b/iu', $message) === 1) {
+            $ctxParts = [];
+            if (!empty($context['active_topic']) && is_string($context['active_topic'])) {
+                $ctxParts[] = $context['active_topic'];
+            }
+            if (!empty($context['rag_query']) && is_string($context['rag_query'])) {
+                $ctxParts[] = $context['rag_query'];
+            }
+            if (!empty($context['history']) && is_array($context['history'])) {
+                foreach (array_slice($context['history'], -4) as $h) {
+                    if (is_array($h) && !empty($h['content'])) {
+                        $ctxParts[] = mb_substr((string) $h['content'], 0, 500);
+                    }
+                }
+            }
+            $ctxBlob = implode("\n", $ctxParts);
+            if ($ctxBlob !== '' && preg_match($digitalRegex, $ctxBlob) === 1) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public function execute(string $message, array $context = []): ?array {

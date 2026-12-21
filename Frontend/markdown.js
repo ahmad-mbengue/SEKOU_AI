@@ -568,6 +568,23 @@
     }
   }
 
+  function parseWidgetJson(rawText) {
+    let s = String(rawText || "").trim();
+    // Retire d'éventuels blocs Markdown ```json ... ``` à l'intérieur des balises [[SEKOU_*]]
+    const fenced = s.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+    if (fenced) s = fenced[1].trim();
+    try {
+      return JSON.parse(s);
+    } catch {
+      // Tolère les virgules traînantes ou commentaires simples éventuels du LLM
+      const cleaned = s
+        .replace(/\/\*[\s\S]*?\*\//g, "")
+        .replace(/^\s*\/\/.*$/gm, "")
+        .replace(/,\s*([}\]])/g, "$1");
+      return JSON.parse(cleaned);
+    }
+  }
+
   function renderFormattedText(container, content, fullMarkdown = true, handlers = {}) {
     container.textContent = "";
     if (!fullMarkdown) {
@@ -589,14 +606,14 @@
 
       if (match[1] !== undefined && root.SekouVisuals?.createChartCard) {
         try {
-          const spec = JSON.parse(match[1].trim());
+          const spec = parseWidgetJson(match[1]);
           container.appendChild(root.SekouVisuals.createChartCard(spec));
         } catch {
           renderMarkdownSegment(container, match[1], handlers);
         }
       } else if (match[2] !== undefined && root.SekouVisuals?.createMathGraphCard) {
         try {
-          const spec = JSON.parse(match[2].trim());
+          const spec = parseWidgetJson(match[2]);
           container.appendChild(root.SekouVisuals.createMathGraphCard(spec));
         } catch {
           renderMarkdownSegment(container, match[2], handlers);
@@ -605,14 +622,14 @@
         container.appendChild(root.SekouVisuals.createMermaidCard(match[3].trim()));
       } else if (match[4] !== undefined && root.SekouVisuals?.createQuizCard) {
         try {
-          const spec = JSON.parse(match[4].trim());
+          const spec = parseWidgetJson(match[4]);
           container.appendChild(root.SekouVisuals.createQuizCard(spec));
         } catch {
           renderMarkdownSegment(container, match[4], handlers);
         }
       } else if (match[5] !== undefined && root.SekouVisuals?.createDigitalCircuitCard) {
         try {
-          const spec = JSON.parse(match[5].trim());
+          const spec = parseWidgetJson(match[5]);
           container.appendChild(root.SekouVisuals.createDigitalCircuitCard(spec));
         } catch {
           renderMarkdownSegment(container, match[5], handlers);
