@@ -34,11 +34,15 @@ function rag_format_citation(array $row): string {
     $parts = [trim((string) ($row['title'] ?? 'Document'))];
     $page = trim((string) ($row['page_label'] ?? ''));
     $sec  = trim((string) ($row['section_title'] ?? ''));
+    $year = trim((string) ($row['academic_year_label'] ?? ''));
     if ($page !== '') {
         $parts[] = $page;
     }
     if ($sec !== '') {
         $parts[] = $sec;
+    }
+    if ($year !== '') {
+        $parts[] = $year;
     }
     return implode(' — ', array_filter($parts, fn($p) => $p !== ''));
 }
@@ -232,7 +236,7 @@ function rag_chunk_text(string $text, int $maxChars = 900, int $overlap = 120): 
     return array_map(fn($c) => $c['content'], rag_chunk_with_meta($text, $maxChars, $overlap));
 }
 
-function rag_embed_texts(array $texts, string $taskType = 'RETRIEVAL_DOCUMENT', ?array $cfg = null): array {
+function rag_embed_texts(array $texts, string $taskType = 'RETRIEVAL_DOCUMENT', ?array $cfg = null, ?int $userId = null): array {
     global $config;
     $c = $cfg ?? $config ?? [];
     $apiKey = trim((string) ($c['api_key'] ?? ''));
@@ -240,95 +244,23 @@ function rag_embed_texts(array $texts, string $taskType = 'RETRIEVAL_DOCUMENT', 
         return ['model' => '', 'vectors' => []];
     }
 
-    $dims  = max(128, min(3072, (int) ($c['embedding_dims'] ?? 768)));
-    $model = trim((string) ($c['embedding_model'] ?? 'gemini-embedding-001')) ?: 'gemini-embedding-001';
-
-    $postEmbed = function (string $url, array $payload) use ($apiKey): array {
-        for ($try = 0; $try < 3; $try++) {
-            $ch = curl_init($url);
-            curl_setopt_array($ch, [
-                CURLOPT_POST           => true,
-                CURLOPT_RETURNTRANSFER => true,
-                CURLOPT_CONNECTTIMEOUT => 10,
-                CURLOPT_TIMEOUT        => 35,
-                CURLOPT_IPRESOLVE      => CURL_IPRESOLVE_V4,
-                CURLOPT_HTTP_VERSION   => CURL_HTTP_VERSION_1_1,
-                CURLOPT_SSL_VERIFYPEER => true,
-                CURLOPT_HTTPHEADER     => [
-                    'content-type: application/json',
-                    'x-goog-api-key: ' . $apiKey,
-                ],
-                CURLOPT_POSTFIELDS     => json_encode($payload, JSON_UNESCAPED_UNICODE),
-            ]);
-            $res  = curl_exec($ch);
-            $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-            curl_close($ch);
-            if ($code === 200) {
-                return [200, json_decode((string) $res, true)];
+    // Passe par l'AI Gateway centralisée (Lot 3) pour la télémétrie & libération PDO
+    if (is_file(__DIR__ . '/AI/AiGateway.php')) {
+        require_once __DIR__ . '/AI/AiGateway.php';
+        try {
+            $gw = new AiGateway($c, function_exists('db') ? db() : null);
+            $resp = $gw->embed($texts, $taskType, $userId);
+            if ($resp->ok && !empty($resp->vectors)) {
+                return ['model' => $resp->modelKey, 'vectors' => $resp->vectors];
             }
-            if (!in_array($code, [0, 429, 500, 503], true) || $try === 2) {
-                return [$code, json_decode((string) $res, true)];
-            }
-            $wait = 2 * ($try + 1);
-            if ($code === 429 && is_string($res) && preg_match('/retry\s+in\s+([\d.]+)s/i', $res, $rm)) {
-                $wait = max($wait, min(62, (int) ceil((float) $rm[1]) + 1));
-            } elseif ($code === 429 && PHP_SAPI === 'cli') {
-                $wait = 20 * ($try + 1);
-            }
-            set_time_limit(max(90, $wait + 30));
-            sleep($wait);
-        }
-        return [0, null];
-    };
-
-    if (count($texts) === 1) {
-        [$code, $decoded] = $postEmbed(
-            "https://generativelanguage.googleapis.com/v1beta/models/{$model}:embedContent",
-            [
-                'content'              => ['parts' => [['text' => (string) $texts[0]]]],
-                'taskType'             => $taskType,
-                'outputDimensionality' => $dims,
-            ]
-        );
-        if ($code === 200 && !empty($decoded['embedding']['values'])) {
-            return [
-                'model'   => $model,
-                'vectors' => [rag_normalize_vector($decoded['embedding']['values'])],
-            ];
-        }
-        return ['model' => '', 'vectors' => []];
-    }
-
-    $allVectors = [];
-    $batches = array_chunk($texts, 15);
-    foreach ($batches as $bIdx => $batch) {
-        if ($bIdx > 0) {
-            usleep(250000);
-        }
-        $requests = [];
-        foreach ($batch as $txt) {
-            $requests[] = [
-                'model'                => "models/{$model}",
-                'content'              => ['parts' => [['text' => (string) $txt]]],
-                'taskType'             => $taskType,
-                'outputDimensionality' => $dims,
-            ];
-        }
-        [$code, $decoded] = $postEmbed(
-            "https://generativelanguage.googleapis.com/v1beta/models/{$model}:batchEmbedContents",
-            ['requests' => $requests]
-        );
-        $embs = $decoded['embeddings'] ?? [];
-        if ($code !== 200 || count($embs) !== count($batch)) {
-            error_log("Embedding batch error ($model HTTP $code)");
+            return ['model' => '', 'vectors' => []];
+        } catch (Throwable $e) {
+            error_log('AiGateway embed fallback error: ' . $e->getMessage());
             return ['model' => '', 'vectors' => []];
         }
-        foreach ($embs as $e) {
-            $allVectors[] = rag_normalize_vector($e['values'] ?? []);
-        }
     }
 
-    return ['model' => $model, 'vectors' => $allVectors];
+    return ['model' => '', 'vectors' => []];
 }
 
 function rag_normalize_query(string $question): string {
@@ -447,19 +379,33 @@ function rag_extract_query_tokens(string $question): array {
     return array_map(fn($p) => rtrim(trim($p), ':*'), explode(' | ', $ts));
 }
 
-function rag_search_lexical(
+function rag_detect_requested_year(string $question): ?string {
+    if (preg_match('/\b(20\d{2})\s*[-–\/]\s*(20\d{2})\b/', $question, $m)) {
+        return $m[1] . '-' . $m[2];
+    }
+    return null;
+}
+
+function rag_search_lexical_filtered(
     string $question,
-    string $department = 'Genie Informatique',
-    string $level = '2A',
+    array $sqlFilter,
     int $limit = 15
 ): array {
+    if (($sqlFilter['sql'] ?? '1 = 0') === '1 = 0') {
+        return [];
+    }
     $safeLimit = max(1, min(30, $limit));
     $tsQuery = rag_build_tsquery($question);
     if ($tsQuery === '') {
         return [];
     }
+    $reqYear = rag_detect_requested_year($question);
 
     try {
+        $yearBoost = $reqYear !== null
+            ? "CASE WHEN ay.label = ? THEN 1.35 ELSE 1.0 END"
+            : "CASE WHEN ay.is_current = TRUE OR d.academic_year_id IS NULL THEN 1.15 ELSE 0.90 END";
+
         $sql = "
             WITH q AS (SELECT to_tsquery('french', ?) AS query)
             SELECT
@@ -469,7 +415,13 @@ function rag_search_lexical(
                 d.category,
                 d.department,
                 d.level,
+                d.visibility_scope,
+                d.track_id,
+                d.is_active,
+                d.deleted_at,
                 d.source_info,
+                COALESCE(ay.label, '') AS academic_year_label,
+                COALESCE(ay.is_current, TRUE) AS is_current_year,
                 c.chunk_index,
                 c.section_title,
                 c.page_label,
@@ -478,21 +430,25 @@ function rag_search_lexical(
                     setweight(to_tsvector('french', d.title || ' ' || d.category || ' ' || c.section_title), 'A')
                     || setweight(to_tsvector('french', c.content), 'B'),
                     q.query
-                ) AS lexical_score
+                ) * {$yearBoost} AS lexical_score
             FROM knowledge_chunks c
             JOIN knowledge_documents d ON d.id = c.document_id
+            LEFT JOIN academic_years ay ON ay.id = d.academic_year_id
             CROSS JOIN q
-            WHERE d.is_active = TRUE
-              AND (d.department = ? OR d.department = 'ESP')
-              AND (d.level = ? OR d.level = 'Tous')
+            WHERE ({$sqlFilter['sql']})
               AND (
                   to_tsvector('french', d.title || ' ' || d.category || ' ' || c.section_title || ' ' || c.content) @@ q.query
               )
             ORDER BY lexical_score DESC, d.updated_at DESC, c.chunk_index ASC
             LIMIT ?
         ";
+        $params = [$tsQuery];
+        if ($reqYear !== null) {
+            $params[] = $reqYear;
+        }
+        $params = array_merge($params, $sqlFilter['params'] ?? [], [$safeLimit]);
         $st = db()->prepare($sql);
-        $st->execute([$tsQuery, $department, $level, $safeLimit]);
+        $st->execute($params);
         return $st->fetchAll(PDO::FETCH_ASSOC);
     } catch (Throwable $e) {
         error_log('RAG lexical fallback: ' . $e->getMessage());
@@ -500,21 +456,35 @@ function rag_search_lexical(
     }
 }
 
-function rag_search_semantic(
+function rag_search_lexical(
     string $question,
-    string $department = 'Genie Informatique',
-    string $level = '2A',
+    string $department,
+    string $level,
+    int $limit = 15
+): array {
+    $filter = DocumentAccessGuard::buildScopeSqlFilter('student', $department, $level, 'd');
+    return rag_search_lexical_filtered($question, $filter, $limit);
+}
+
+function rag_search_semantic_filtered(
+    string $question,
+    array $sqlFilter,
     int $limit = 15,
     float $minSim = 0.58
 ): array {
+    if (($sqlFilter['sql'] ?? '1 = 0') === '1 = 0') {
+        return [];
+    }
     $qData = rag_embed_query($question);
     $qVec  = $qData['vector'] ?? [];
     $qMod  = $qData['model'] ?? '';
     if (empty($qVec) || $qMod === '') {
         return [];
     }
+    $reqYear = rag_detect_requested_year($question);
 
     try {
+        // Préfiltrage SQL strict + borne mémoire PHP (Lot 4 & Lot 8)
         $sql = "
             SELECT
                 c.id AS chunk_id,
@@ -523,7 +493,13 @@ function rag_search_semantic(
                 d.category,
                 d.department,
                 d.level,
+                d.visibility_scope,
+                d.track_id,
+                d.is_active,
+                d.deleted_at,
                 d.source_info,
+                COALESCE(ay.label, '') AS academic_year_label,
+                COALESCE(ay.is_current, TRUE) AS is_current_year,
                 c.chunk_index,
                 c.section_title,
                 c.page_label,
@@ -531,14 +507,15 @@ function rag_search_semantic(
                 c.embedding::text AS embedding_json
             FROM knowledge_chunks c
             JOIN knowledge_documents d ON d.id = c.document_id
-            WHERE d.is_active = TRUE
+            LEFT JOIN academic_years ay ON ay.id = d.academic_year_id
+            WHERE ({$sqlFilter['sql']})
               AND c.embedding IS NOT NULL
               AND c.embedding_model = ?
-              AND (d.department = ? OR d.department = 'ESP')
-              AND (d.level = ? OR d.level = 'Tous')
+            ORDER BY COALESCE(ay.is_current, TRUE) DESC, d.updated_at DESC, c.chunk_index ASC
+            LIMIT 600
         ";
         $st = db()->prepare($sql);
-        $st->execute([$qMod, $department, $level]);
+        $st->execute(array_merge($sqlFilter['params'] ?? [], [$qMod]));
         $rows = $st->fetchAll(PDO::FETCH_ASSOC);
     } catch (Throwable $e) {
         error_log('RAG semantic fallback: ' . $e->getMessage());
@@ -553,27 +530,47 @@ function rag_search_semantic(
             continue;
         }
         $sim = rag_cosine_similarity($qVec, $vec);
+        // Léger bonus d'année universitaire active (ou d'archive explicitement demandée)
+        if ($reqYear !== null && ($row['academic_year_label'] ?? '') === $reqYear) {
+            $sim = min(1.0, $sim + 0.04);
+        } elseif ($reqYear === null && !empty($row['academic_year_label']) && empty($row['is_current_year'])) {
+            $sim = max(0.0, $sim - 0.03);
+        }
         if ($sim >= $minSim) {
             $row['vector_score'] = round($sim, 6);
             $scored[] = $row;
         }
     }
+    unset($rows);
 
     usort($scored, fn($a, $b) => $b['vector_score'] <=> $a['vector_score']);
     return array_slice($scored, 0, max(1, min(30, $limit)));
 }
 
-function rag_search(
+function rag_search_semantic(
     string $question,
-    string $department = 'Genie Informatique',
-    string $level = '2A',
+    string $department,
+    string $level,
+    int $limit = 15,
+    float $minSim = 0.58
+): array {
+    $filter = DocumentAccessGuard::buildScopeSqlFilter('student', $department, $level, 'd');
+    return rag_search_semantic_filtered($question, $filter, $limit, $minSim);
+}
+
+function rag_search_with_filter(
+    string $question,
+    array $sqlFilter,
     int $limit = 5,
     string $mode = 'hybrid'
 ): array {
+    if (($sqlFilter['sql'] ?? '1 = 0') === '1 = 0') {
+        return [];
+    }
     $safeLimit = max(1, min(10, $limit));
 
     if ($mode === 'lexical') {
-        $lex = rag_search_lexical($question, $department, $level, $safeLimit);
+        $lex = rag_search_lexical_filtered($question, $sqlFilter, $safeLimit);
         foreach ($lex as &$r) {
             $r['score'] = (float) ($r['lexical_score'] ?? 0);
             $r['citation'] = rag_format_citation($r);
@@ -582,7 +579,7 @@ function rag_search(
     }
 
     if ($mode === 'semantic') {
-        $sem = rag_search_semantic($question, $department, $level, $safeLimit, 0.58);
+        $sem = rag_search_semantic_filtered($question, $sqlFilter, $safeLimit, 0.58);
         foreach ($sem as &$r) {
             $r['score'] = (float) ($r['vector_score'] ?? 0);
             $r['citation'] = rag_format_citation($r);
@@ -591,8 +588,8 @@ function rag_search(
     }
 
     // Mode hybride : fusion RRF (Reciprocal Rank Fusion) lexical + sémantique
-    $lexHits = rag_search_lexical($question, $department, $level, 18);
-    $semHits = rag_search_semantic($question, $department, $level, 18, 0.63);
+    $lexHits = rag_search_lexical_filtered($question, $sqlFilter, 18);
+    $semHits = rag_search_semantic_filtered($question, $sqlFilter, 18, 0.63);
 
     if (empty($lexHits) && empty($semHits)) {
         return [];
@@ -622,7 +619,6 @@ function rag_search(
         }
     }
 
-    // Filtrage de pertinence minimale pour éviter d'injecter des documents sans rapport
     $queryTokens = rag_extract_query_tokens($question);
     $tokenCount  = count($queryTokens);
     $candidates = array_filter($candidates, function ($cand) use ($queryTokens, $tokenCount) {
@@ -635,8 +631,6 @@ function rag_search(
             if ((float) ($cand['lexical_score'] ?? 0.0) < 0.015) {
                 return false;
             }
-            // Si la requête contient >= 2 termes significatifs mais aucune similarité sémantique,
-            // exige qu'au moins 2 termes distincts apparaissent dans le chunk/titre (évite les faux positifs sur un seul mot générique)
             if ($tokenCount >= 2) {
                 $haystack = mb_strtolower(
                     ($cand['title'] ?? '') . ' ' . ($cand['section_title'] ?? '') . ' ' . ($cand['content'] ?? '')
@@ -675,6 +669,29 @@ function rag_search(
     return array_slice($list, 0, $safeLimit);
 }
 
+function rag_search_for_user(
+    string $question,
+    array $user,
+    int $limit = 5,
+    string $mode = 'hybrid',
+    ?array $cfg = null
+): array {
+    $filter = DocumentAccessGuard::buildReadableSqlFilter($user, 'd', $cfg);
+    return rag_search_with_filter($question, $filter, $limit, $mode);
+}
+
+// Rétrocompatibilité CLI / tests sans défaut permissif silencieux (deny-by-default si dept/level vides)
+function rag_search(
+    string $question,
+    string $department,
+    string $level,
+    int $limit = 5,
+    string $mode = 'hybrid'
+): array {
+    $filter = DocumentAccessGuard::buildScopeSqlFilter('student', $department, $level, 'd');
+    return rag_search_with_filter($question, $filter, $limit, $mode);
+}
+
 function rag_save_document(
     string $title,
     string $category,
@@ -682,14 +699,18 @@ function rag_save_document(
     string $level,
     string $sourceInfo,
     string $content,
-    int $userId
+    int $userId,
+    string $visibilityScope = 'promotion',
+    array $extraMeta = []
 ): array {
     $chunks = rag_chunk_with_meta($content);
     if (empty($chunks)) {
         fail(400, 'Le contenu du document est vide.');
     }
+    if (!in_array($visibilityScope, DocumentAccessGuard::VALID_SCOPES, true)) {
+        fail(422, 'Visibilité documentaire invalide.');
+    }
 
-    // Calcul des embeddings en amont de la transaction DB (préfixés par titre + section)
     $textsToEmbed = array_map(function ($ch) use ($title) {
         $header = "Document : {$title}";
         if ($ch['section_title'] !== '') {
@@ -700,14 +721,16 @@ function rag_save_document(
         }
         return $header . "\n" . $ch['content'];
     }, $chunks);
-    $embResult = rag_embed_texts($textsToEmbed, 'RETRIEVAL_DOCUMENT');
+    $embResult = rag_embed_texts($textsToEmbed, 'RETRIEVAL_DOCUMENT', null, $userId);
 
     $pdo = db();
     $pdo->beginTransaction();
     try {
         $st = $pdo->prepare(
-            'INSERT INTO knowledge_documents (title, category, department, level, source_info, raw_content, created_by)
-             VALUES (?, ?, ?, ?, ?, ?, ?)
+            'INSERT INTO knowledge_documents (
+                title, category, department, level, visibility_scope, source_info, raw_content, created_by,
+                track_id, academic_year_id, semester_id, subject_id
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              RETURNING id'
         );
         $st->execute([
@@ -715,9 +738,14 @@ function rag_save_document(
             mb_substr($category, 0, 60),
             mb_substr($department, 0, 80),
             mb_substr($level, 0, 20),
+            $visibilityScope,
             mb_substr($sourceInfo, 0, 255),
             $content,
             $userId,
+            $extraMeta['track_id'] ?? null,
+            $extraMeta['academic_year_id'] ?? null,
+            $extraMeta['semester_id'] ?? null,
+            $extraMeta['subject_id'] ?? null,
         ]);
         $docId = (int) $st->fetchColumn();
 
@@ -745,16 +773,28 @@ function rag_save_document(
             'embedding_model' => $embResult['model'],
         ];
     } catch (Throwable $e) {
-        $pdo->rollBack();
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
         throw $e;
     }
 }
 
-function rag_reindex_all(bool $forceRechunk = false): array {
+function rag_reindex_with_filter(array $sqlFilter, bool $forceRechunk = false, ?int $singleDocId = null, ?int $actorUserId = null): array {
+    if (($sqlFilter['sql'] ?? '1 = 0') === '1 = 0') {
+        return ['documents_updated' => 0, 'chunks_embedded' => 0, 'embedding_model' => ''];
+    }
     $pdo = db();
-    $docs = $pdo->query(
-        'SELECT id, title, raw_content FROM knowledge_documents WHERE is_active = TRUE ORDER BY id ASC'
-    )->fetchAll(PDO::FETCH_ASSOC);
+    $where = "({$sqlFilter['sql']})";
+    $params = $sqlFilter['params'] ?? [];
+    if ($singleDocId !== null && $singleDocId > 0) {
+        $where .= ' AND d.id = ?';
+        $params[] = $singleDocId;
+    }
+
+    $stDocs = $pdo->prepare("SELECT d.id, d.title, d.raw_content FROM knowledge_documents d WHERE {$where} ORDER BY d.id ASC");
+    $stDocs->execute($params);
+    $docs = $stDocs->fetchAll(PDO::FETCH_ASSOC);
 
     $updatedDocs = 0;
     $embeddedChunks = 0;
@@ -775,35 +815,52 @@ function rag_reindex_all(bool $forceRechunk = false): array {
                 if ($ch['page_label'] !== '') $header .= " ({$ch['page_label']})";
                 return $header . "\n" . $ch['content'];
             }, $chunks);
-            $embResult = rag_embed_texts($textsToEmbed, 'RETRIEVAL_DOCUMENT');
+            $embResult = rag_embed_texts($textsToEmbed, 'RETRIEVAL_DOCUMENT', null, $actorUserId);
             if ($embResult['model'] !== '') {
                 $modelUsed = $embResult['model'];
             }
 
+            $pdo = db();
             $pdo->beginTransaction();
-            $pdo->prepare('DELETE FROM knowledge_chunks WHERE document_id = ?')->execute([$docId]);
-            $ins = $pdo->prepare(
-                'INSERT INTO knowledge_chunks (document_id, chunk_index, section_title, page_label, content, embedding, embedding_model)
-                 VALUES (?, ?, ?, ?, ?, ?::jsonb, ?)'
-            );
-            foreach ($chunks as $idx => $ch) {
-                $vec = $embResult['vectors'][$idx] ?? null;
-                $ins->execute([
-                    $docId,
-                    $idx,
-                    mb_substr($ch['section_title'], 0, 255),
-                    mb_substr($ch['page_label'], 0, 40),
-                    $ch['content'],
-                    !empty($vec) ? json_encode($vec) : null,
-                    !empty($vec) ? $embResult['model'] : '',
-                ]);
-                if (!empty($vec)) {
-                    $embeddedChunks++;
+            try {
+                // Revérifie que le document n'a pas été soft-deleted pendant l'appel Gemini Embeddings
+                $lockSt = $pdo->prepare('SELECT id FROM knowledge_documents WHERE id = ? AND is_active = TRUE AND deleted_at IS NULL FOR UPDATE');
+                $lockSt->execute([$docId]);
+                if (!$lockSt->fetchColumn()) {
+                    $pdo->rollBack();
+                    continue;
                 }
+
+                $pdo->prepare('DELETE FROM knowledge_chunks WHERE document_id = ?')->execute([$docId]);
+                $ins = $pdo->prepare(
+                    'INSERT INTO knowledge_chunks (document_id, chunk_index, section_title, page_label, content, embedding, embedding_model)
+                     VALUES (?, ?, ?, ?, ?, ?::jsonb, ?)'
+                );
+                foreach ($chunks as $idx => $ch) {
+                    $vec = $embResult['vectors'][$idx] ?? null;
+                    $ins->execute([
+                        $docId,
+                        $idx,
+                        mb_substr($ch['section_title'], 0, 255),
+                        mb_substr($ch['page_label'], 0, 40),
+                        $ch['content'],
+                        !empty($vec) ? json_encode($vec) : null,
+                        !empty($vec) ? $embResult['model'] : '',
+                    ]);
+                    if (!empty($vec)) {
+                        $embeddedChunks++;
+                    }
+                }
+                $pdo->commit();
+                $updatedDocs++;
+            } catch (Throwable $e) {
+                if ($pdo->inTransaction()) {
+                    $pdo->rollBack();
+                }
+                throw $e;
             }
-            $pdo->commit();
-            $updatedDocs++;
         } else {
+            $pdo = db();
             $missing = $pdo->prepare(
                 'SELECT id, section_title, page_label, content FROM knowledge_chunks WHERE document_id = ? AND embedding IS NULL ORDER BY chunk_index ASC'
             );
@@ -818,19 +875,36 @@ function rag_reindex_all(bool $forceRechunk = false): array {
                 if (!empty($r['page_label'])) $header .= " ({$r['page_label']})";
                 return $header . "\n" . $r['content'];
             }, $rows);
-            $embResult = rag_embed_texts($textsToEmbed, 'RETRIEVAL_DOCUMENT');
+            $embResult = rag_embed_texts($textsToEmbed, 'RETRIEVAL_DOCUMENT', null, $actorUserId);
             if (empty($embResult['vectors'])) {
                 continue;
             }
             $modelUsed = $embResult['model'];
-            $upd = $pdo->prepare('UPDATE knowledge_chunks SET embedding = ?::jsonb, embedding_model = ? WHERE id = ?');
-            foreach ($rows as $idx => $r) {
-                if (!empty($embResult['vectors'][$idx])) {
-                    $upd->execute([json_encode($embResult['vectors'][$idx]), $embResult['model'], (int) $r['id']]);
-                    $embeddedChunks++;
+
+            $pdo = db();
+            $pdo->beginTransaction();
+            try {
+                $lockSt = $pdo->prepare('SELECT id FROM knowledge_documents WHERE id = ? AND is_active = TRUE AND deleted_at IS NULL FOR UPDATE');
+                $lockSt->execute([$docId]);
+                if (!$lockSt->fetchColumn()) {
+                    $pdo->rollBack();
+                    continue;
                 }
+                $upd = $pdo->prepare('UPDATE knowledge_chunks SET embedding = ?::jsonb, embedding_model = ? WHERE id = ?');
+                foreach ($rows as $idx => $r) {
+                    if (!empty($embResult['vectors'][$idx])) {
+                        $upd->execute([json_encode($embResult['vectors'][$idx]), $embResult['model'], (int) $r['id']]);
+                        $embeddedChunks++;
+                    }
+                }
+                $pdo->commit();
+                $updatedDocs++;
+            } catch (Throwable $e) {
+                if ($pdo->inTransaction()) {
+                    $pdo->rollBack();
+                }
+                throw $e;
             }
-            $updatedDocs++;
         }
     }
 
@@ -839,4 +913,17 @@ function rag_reindex_all(bool $forceRechunk = false): array {
         'chunks_embedded'   => $embeddedChunks,
         'embedding_model'   => $modelUsed,
     ];
+}
+
+function rag_reindex_scope(array $user, bool $forceRechunk = false, ?int $singleDocId = null, ?array $cfg = null): array {
+    $filter = DocumentAccessGuard::buildManageableSqlFilter($user, 'd', $cfg);
+    return rag_reindex_with_filter($filter, $forceRechunk, $singleDocId, (int) ($user['id'] ?? 0));
+}
+
+// Wrapper rétrocompatible réservé à la CLI (scripts/reembed_docs.php)
+function rag_reindex_all(bool $forceRechunk = false): array {
+    if (PHP_SAPI !== 'cli') {
+        fail(403, 'rag_reindex_all() est réservé au mode CLI. Utilisez rag_reindex_scope().');
+    }
+    return rag_reindex_with_filter(['sql' => 'd.is_active = TRUE AND d.deleted_at IS NULL', 'params' => []], $forceRechunk);
 }

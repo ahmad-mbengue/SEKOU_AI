@@ -388,5 +388,217 @@ try {
     assert_true(false, 'Test mémoire/isolation DB : ' . $e->getMessage());
 }
 
+// 10. TESTS LOTS 2 À 10 : DocumentAccessGuard, AI Gateway, Model Router, RBAC, Quotas, Académique, Jobs, Orchestrateur
+require_once __DIR__ . '/../Backend/AI/AiGateway.php';
+require_once __DIR__ . '/../Backend/Jobs/JobQueue.php';
+require_once __DIR__ . '/../Backend/Agents/Orchestrator.php';
+
+echo "\n--- Tests Lots 2 à 10 ---\n";
+
+// Lot 2 : DocumentAccessGuard matrice complète + deny-by-default + validateMeta strict
+$uStuDut2 = ['id' => 101, 'role' => 'student',     'department' => 'Genie Informatique', 'level' => 'DUT2', 'track_id' => 1, 'is_active' => true];
+$uStuDut1 = ['id' => 102, 'role' => 'student',     'department' => 'Genie Informatique', 'level' => 'DUT1', 'track_id' => 1, 'is_active' => true];
+$uStuGc   = ['id' => 103, 'role' => 'student',     'department' => 'Genie Civil',        'level' => 'DUT2', 'track_id' => null, 'is_active' => true];
+$uDelDut2 = ['id' => 104, 'role' => 'delegue',     'department' => 'Genie Informatique', 'level' => 'DUT2', 'track_id' => 1, 'is_active' => true];
+$uAdmGc   = ['id' => 105, 'role' => 'admin',       'department' => 'Genie Civil',        'level' => 'Tous', 'track_id' => null, 'is_active' => true];
+$uSuper   = ['id' => 106, 'role' => 'super_admin', 'department' => 'ESP',                'level' => 'Tous', 'track_id' => null, 'is_active' => true];
+$uEmpty   = ['id' => 107, 'role' => 'student',     'department' => '',                   'level' => '',     'is_active' => true];
+
+$dPromoGi = ['id' => 1, 'department' => 'Genie Informatique', 'level' => 'DUT2', 'visibility_scope' => 'promotion',  'track_id' => null, 'created_by' => 999, 'is_active' => true, 'deleted_at' => null];
+$dPromoL2 = ['id' => 2, 'department' => 'Genie Informatique', 'level' => 'L2',   'visibility_scope' => 'promotion',  'track_id' => null, 'is_active' => true, 'deleted_at' => null];
+$dTrack2  = ['id' => 3, 'department' => 'Genie Informatique', 'level' => 'DUT2', 'visibility_scope' => 'promotion',  'track_id' => 2,    'is_active' => true, 'deleted_at' => null];
+$dDeptGc  = ['id' => 4, 'department' => 'Genie Civil',        'level' => 'Tous', 'visibility_scope' => 'department', 'track_id' => null, 'is_active' => true, 'deleted_at' => null];
+$dEsp     = ['id' => 5, 'department' => 'ESP',                'level' => 'Tous', 'visibility_scope' => 'esp',        'track_id' => null, 'is_active' => true, 'deleted_at' => null];
+$dDeleted = ['id' => 6, 'department' => 'Genie Informatique', 'level' => 'DUT2', 'visibility_scope' => 'promotion',  'track_id' => null, 'is_active' => false, 'deleted_at' => '2026-12-20 12:00:00+00'];
+
+assert_true(DocumentAccessGuard::canView($uStuDut2, $dPromoGi), 'Lot 2 T01 : Étudiant DUT2 GI voit doc DUT2 GI');
+assert_true(!DocumentAccessGuard::canView($uStuDut1, $dPromoGi), 'Lot 2 T02 : Étudiant DUT1 GI bloqué sur doc DUT2 GI');
+assert_true(!DocumentAccessGuard::canView($uStuGc, $dPromoGi), 'Lot 2 T03 : Étudiant Génie Civil bloqué sur doc DUT2 GI');
+assert_true(DocumentAccessGuard::canManage($uDelDut2, $dPromoGi) && DocumentAccessGuard::canDelete($uDelDut2, $dPromoGi), 'Lot 2 T04 : Délégué DUT2 gère doc promo importé par un autre membre');
+assert_true(!DocumentAccessGuard::canManage($uDelDut2, $dPromoL2) && !DocumentAccessGuard::canManage($uDelDut2, $dEsp), 'Lot 2 T05 : Délégué DUT2 bloqué hors promo (L2 et ESP)');
+assert_true(DocumentAccessGuard::canManage($uAdmGc, $dDeptGc) && !DocumentAccessGuard::canManage($uAdmGc, $dPromoGi) && !DocumentAccessGuard::canManage($uAdmGc, $dEsp), 'Lot 2 T06 : Admin GC limité à son département');
+assert_true(DocumentAccessGuard::isDocManager($uSuper) && DocumentAccessGuard::canView($uSuper, $dEsp) && DocumentAccessGuard::canManage($uSuper, $dEsp), 'Lot 2 T07 : Super Admin reconnu partout');
+assert_true(!DocumentAccessGuard::canView($uStuDut2, $dDeleted) && !DocumentAccessGuard::canView($uSuper, $dDeleted), 'Lot 2 T08 : Document soft-deleted masqué');
+assert_true(DocumentAccessGuard::canRestore($uSuper, $dDeleted) && !DocumentAccessGuard::canRestore($uAdmGc, $dDeleted), 'Lot 6 : Restore/Purge réservé strictement à super_admin');
+assert_true(!DocumentAccessGuard::canView($uEmpty, $dEsp) && DocumentAccessGuard::buildReadableSqlFilter($uEmpty)['sql'] === '1 = 0', 'Lot 2 T09 : Deny-by-default strict si profil incomplet');
+assert_true(!DocumentAccessGuard::canView($uStuDut2, $dTrack2), 'Lot 8 : Isolation parcours (étudiant track 1 bloqué sur doc track 2)');
+
+$badMetaDic = DocumentAccessGuard::validateMeta(['department' => 'Genie Informatique', 'level' => 'DIC1', 'visibility_scope' => 'promotion']);
+$badMetaEsp = DocumentAccessGuard::validateMeta(['department' => 'ESP', 'level' => '2A', 'visibility_scope' => 'esp']);
+assert_true(empty($badMetaDic['ok']) && empty($badMetaEsp['ok']), 'Lot 2/8 : validateMeta rejette DIC1 et (ESP, 2A) sans réécriture silencieuse');
+
+// Lot 4 : ContextBudgetManager
+$longContents = [];
+for ($i = 0; $i < 10; $i++) {
+    $longContents[] = ['role' => 'user', 'parts' => [['text' => str_repeat('Mot ', 600)]]];
+    $longContents[] = ['role' => 'model', 'parts' => [['text' => str_repeat('Rep ', 600)]]];
+}
+$trimmedC = ContextBudgetManager::trimGeminiContents($longContents, 3000, 4);
+assert_true(count($trimmedC) < count($longContents) && ($trimmedC[0]['role'] ?? '') === 'user', 'Lot 4 : ContextBudgetManager borne les tokens et démarre sur user');
+
+// Lot 5 : Claude & OpenAI strictement désactivés + ModelRouter sans rétrogradation silencieuse
+$claudeProv = new ClaudeProvider($config);
+$openaiProv = new OpenAIProvider($config);
+$claudeBlocked = false;
+$openaiBlocked = false;
+try { $claudeProv->generate(new AiRequest('chat', 'claude-test', [])); } catch (ProviderDisabledException $e) { $claudeBlocked = true; }
+try { $openaiProv->generate(new AiRequest('chat', 'gpt-test', [])); } catch (ProviderDisabledException $e) { $openaiBlocked = true; }
+assert_true(!$claudeProv->isEnabled() && !$openaiProv->isEnabled() && $claudeBlocked && $openaiBlocked, 'Lot 5 : ClaudeProvider et OpenAIProvider désactivés (0 appel externe)');
+
+$budget90 = ['has_budget' => true, 'utilization_pct' => 92.5, 'threshold_level' => 'alert_90', 'restrict_expert_at_90' => true, 'block_costly_at_100' => true];
+$manualExp90 = ModelRouter::resolve(null, $config, 'expert', 'Démontre ce théorème', [], [], $budget90);
+$autoExp90   = ModelRouter::resolve(null, $config, 'auto', 'Fais une démonstration mathématique complète de ce théorème', [], [], $budget90);
+assert_true(empty($manualExp90['ok']) && ($manualExp90['code'] ?? '') === 'tier_unavailable', 'Lot 5/6 : Choix manuel Expert à 90% JAMAIS rétrogradé silencieusement');
+assert_true(!empty($autoExp90['ok']) && ($autoExp90['resolved_tier'] ?? '') === 'advanced' && !empty($autoExp90['notice']), 'Lot 5/6 : Mode Auto adapté à 90% avec notification explicite');
+
+// Lot 8 : Référentiel académique sans DIC et sans matières inventées
+$levelsInDb = $pdo->query('SELECT code FROM academic_levels ORDER BY sort_order')->fetchAll(PDO::FETCH_COLUMN);
+$dicCount = (int) $pdo->query("SELECT COUNT(*) FROM academic_levels WHERE code ILIKE 'DIC%'")->fetchColumn();
+assert_true($levelsInDb === ['DUT1', 'DUT2', 'L1', 'L2', 'L3'] && $dicCount === 0, 'Lot 8 : academic_levels contient uniquement DUT1/DUT2/L1/L2/L3 (0 DIC)');
+
+// Lot 10 : Orchestrateur
+$planSimple = SekouOrchestrator::selectPlan('Bonjour', [], [], []);
+$planRag    = SekouOrchestrator::selectPlan('Explique les transitions de processus selon mon cours', [], [['title' => 'Processus'], ['title' => 'Ordo']], []);
+$citBad     = SekouOrchestrator::auditCitationsAgainstSources('Voir Source : Document Inventé.', [['title' => 'Processus']]);
+assert_true($planSimple['agent'] === 'direct' && $planSimple['max_steps'] === 1, 'Lot 10 : Question simple -> 1 seul appel direct (0 surcoût)');
+assert_true($planRag['agent'] === 'academic_rag' && !$citBad['verified'], 'Lot 10 : Agent académique RAG + détection citation non vérifiée');
+
+// Tests DB transactionnels Lots 3, 6, 9 (annulés par rollBack)
+$pdo->beginTransaction();
+try {
+    // 1. Coût unverifiable = NULL (JAMAIS 0) + réconciliation multi-entrées sur même call_log_id
+    $fakeRespUnv = new AiResponse(true, 'gemini', 'gemini-3-flash-preview', 200, 'ok', [], null, null, null, 'unavailable', 120, 1);
+    $logId = UsageAndCostLogger::logCallAndCost($pdo, ['correlation_id' => 'test-unv-' . microtime(true), 'operation_type' => 'chat'], $fakeRespUnv);
+    $costRow = $pdo->query("SELECT cost_status, cost_usd, is_current FROM provider_cost_entries WHERE call_log_id = {$logId}")->fetch(PDO::FETCH_ASSOC);
+    assert_true($costRow && $costRow['cost_status'] === 'unverifiable' && $costRow['cost_usd'] === null, 'Lot 3 : Coût unverifiable enregistré avec cost_usd = NULL (jamais 0)');
+
+    $pdo->prepare("INSERT INTO users (name, email, password_hash, role, email_verified_at) VALUES ('SA Test', 'sa_test_lot6@esp.sn', 'h', 'super_admin', CURRENT_TIMESTAMP)")->execute();
+    $saId = (int) $pdo->query("SELECT id FROM users WHERE email = 'sa_test_lot6@esp.sn'")->fetchColumn();
+    $rec = UsageAndCostLogger::recordCostReconciliation($pdo, (int) $logId, 'provider_reconciliation', 'confirmed', 0.00125, $saId, 'Facture Google');
+    $curCnt = (int) $pdo->query("SELECT COUNT(*) FROM provider_cost_entries WHERE call_log_id = {$logId} AND is_current = TRUE")->fetchColumn();
+    $totCnt = (int) $pdo->query("SELECT COUNT(*) FROM provider_cost_entries WHERE call_log_id = {$logId}")->fetchColumn();
+    assert_true(!empty($rec['ok']) && $curCnt === 1 && $totCnt === 2, 'Lot 3 : provider_cost_entries supporte réconciliation multi-entrées (1 seule is_current)');
+
+    // 2. RBAC : protection du dernier super_admin + révocation immédiate de session (y compris sessions héritées)
+    $saRow = ['id' => $saId, 'role' => 'super_admin', 'department' => 'ESP', 'level' => 'Tous', 'is_active' => true];
+    // Désactive temporairement tout autre super_admin dans cette transaction annulée pour tester systématiquement le garde-fou
+    $pdo->prepare("UPDATE users SET is_active = FALSE WHERE role = 'super_admin' AND id <> ?")->execute([$saId]);
+    $demoteLast = Rbac::changeUserRole($pdo, $saRow, $saId, 'admin', 'test');
+    assert_true(empty($demoteLast['ok']) && ($demoteLast['status'] ?? 0) === 409, 'Lot 6 : Protection transactionnelle contre rétrogradation du dernier super_admin');
+
+    $pdo->prepare("INSERT INTO users (name, email, password_hash, role, department, level, email_verified_at) VALUES ('Stu Test', 'stu_lot6@esp.sn', 'h', 'student', 'Genie Informatique', 'DUT2', CURRENT_TIMESTAMP)")->execute();
+    $stuId = (int) $pdo->query("SELECT id FROM users WHERE email = 'stu_lot6@esp.sn'")->fetchColumn();
+    $stuBefore = get_user_record($stuId);
+    $fakeSess = ['user_id' => $stuId, 'session_version' => (int) $stuBefore['session_version'], 'role' => 'student'];
+    $legacySess = ['user_id' => $stuId]; // session héritée sans session_version
+    assert_true(SessionManager::validateActiveSession($fakeSess, $stuBefore)['valid'], 'Lot 6 : Session valide avant désactivation');
+
+    $pdo->prepare("UPDATE users SET is_active = FALSE, disabled_at = CURRENT_TIMESTAMP, disabled_reason = 'Test', session_version = session_version + 1 WHERE id = ?")->execute([$stuId]);
+    $stuAfter = get_user_record($stuId);
+    assert_true(!SessionManager::validateActiveSession($fakeSess, $stuAfter)['valid'], 'Lot 6 : Session immédiatement révoquée après désactivation compte');
+
+    // E-05 : même une fois réactivé avec session_version=2, une session héritée sans session_version est révoquée !
+    $pdo->prepare("UPDATE users SET is_active = TRUE, disabled_at = NULL, disabled_reason = NULL WHERE id = ?")->execute([$stuId]);
+    $stuReactivated = get_user_record($stuId);
+    assert_true(!SessionManager::validateActiveSession($legacySess, $stuReactivated)['valid'], 'Lot 6 E-05 : Session héritée (sans session_version) révoquée après force_logout/reset');
+
+    // Test PgSqlSessionHandler : écriture, lecture, révocation et refus de résurrection
+    $pgHandler = new PgSqlSessionHandler($pdo, 3600);
+    $sidTest = 'sess_test_' . bin2hex(random_bytes(8));
+    $_SESSION['user_id'] = $stuId;
+    assert_true($pgHandler->write($sidTest, 'payload_ok') && $pgHandler->read($sidTest) === 'payload_ok', 'Lot 6 : PgSqlSessionHandler write/read OK');
+    assert_true($pgHandler->destroy($sidTest) && $pgHandler->read($sidTest) === '', 'Lot 6 : PgSqlSessionHandler destroy révoque la session');
+    assert_true(!$pgHandler->write($sidTest, 'resurrected'), 'Lot 6 : PgSqlSessionHandler refuse de ressusciter une session révoquée');
+    unset($_SESSION['user_id']);
+
+    // 3. Quotas atomiques & équitables : erreur 429 ne débite pas ; timeout -> uncertain ; dépassement RPM bloqué en enforce
+    $stuLive = get_user_record($stuId);
+    $pdo->prepare("INSERT INTO quota_profiles (role, rpm_limit, daily_token_limit, is_active) VALUES ('student', 1, 10000, TRUE) ON CONFLICT (role) DO UPDATE SET rpm_limit = 1, daily_token_limit = 10000")->execute();
+    $cfgEnforce = array_merge($config, ['quota_enforcement_mode' => 'enforce']);
+
+    $corr429 = 'q-429-' . microtime(true);
+    $r1 = QuotaManager::reserve($pdo, $stuLive, $corr429, $cfgEnforce);
+    QuotaManager::finalize($pdo, $corr429, 'provider_error', 0);
+    $minKey = gmdate('Y-m-d\TH:i:00\Z');
+    $rpmAfter429 = (int) $pdo->query("SELECT COALESCE(request_count,0) FROM user_quota_usage_windows WHERE user_id = {$stuId} AND window_type = 'minute' AND window_key = '{$minKey}'")->fetchColumn();
+    assert_true(!empty($r1['allowed']) && $rpmAfter429 === 0, 'Lot 6 : Erreur fournisseur (429/500/503) libère le quota étudiant (0 débité)');
+
+    $corrTo = 'q-to-' . microtime(true);
+    QuotaManager::reserve($pdo, $stuLive, $corrTo, $cfgEnforce);
+    QuotaManager::finalize($pdo, $corrTo, 'timeout_uncertain', 0);
+    $evStatus = (string) $pdo->query("SELECT status FROM user_quota_events WHERE request_correlation_id = '{$corrTo}'")->fetchColumn();
+    assert_true($evStatus === 'uncertain', 'Lot 6 : Timeout fournisseur enregistré dans état explicite uncertain');
+
+    $corrOk1 = 'q-ok1-' . microtime(true);
+    $rOk1 = QuotaManager::reserve($pdo, $stuLive, $corrOk1, $cfgEnforce);
+    QuotaManager::finalize($pdo, $corrOk1, 'success', 250);
+    $corrOk2 = 'q-ok2-' . microtime(true);
+    $rBlocked = QuotaManager::reserve($pdo, $stuLive, $corrOk2, $cfgEnforce);
+    assert_true(!empty($rOk1['allowed']) && empty($rBlocked['allowed']) && !empty($rBlocked['resets_at']), 'Lot 6 : Quota RPM en mode enforce bloque la 2e requête avec resets_at');
+
+    // 4. BudgetGuard réel sur PostgreSQL (seuils 80/90/100 + alerte journalisée)
+    $pdo->prepare("INSERT INTO provider_budgets (provider_code, monthly_limit_usd, warn_pct, alert_pct, restrict_expert_at_90, block_costly_at_100, is_active) VALUES ('gemini', 0.0010, 80, 90, TRUE, TRUE, TRUE) ON CONFLICT (provider_code) DO UPDATE SET monthly_limit_usd = 0.0010, is_active = TRUE")->execute();
+    $bEval = BudgetGuard::evaluateProvider($pdo, 'gemini');
+    assert_true(!empty($bEval['has_budget']) && $bEval['threshold_level'] === 'blocked_100' && !BudgetGuard::isTierAllowedByBudget($bEval, 'expert'), 'Lot 6 : BudgetGuard PostgreSQL déclenche blocked_100 et bloque Expert');
+
+    // 5. AiGateway E-02 : timeout_uncertain N'ENCHAÎNE PAS sur un secours (0 double facturation)
+    $transportCalls = 0;
+    $cfgFakeKey = array_merge($config, ['api_key' => 'test-key']);
+    $timeoutProvider = new GeminiProvider($cfgFakeKey, function () use (&$transportCalls) {
+        $transportCalls++;
+        return [0, false, 'Operation timed out after 25000 ms', CURLE_OPERATION_TIMEDOUT];
+    });
+    $gwTimeout = new AiGateway($cfgFakeKey, $pdo, ['gemini' => $timeoutProvider]);
+    $resTo = $gwTimeout->generateWithRouting([
+        'operation_type'      => 'chat',
+        'explicit_candidates' => [
+            ['provider' => 'gemini', 'model' => 'gemini-3-flash-preview', 'is_fallback_allowed' => true],
+            ['provider' => 'gemini', 'model' => 'gemini-3.1-flash-lite',  'is_fallback_allowed' => true],
+        ],
+        'resolved_tier'       => 'fast',
+        'payload'             => ['contents' => [['role' => 'user', 'parts' => [['text' => 'hi']]]]],
+        'skip_quota'          => true,
+    ]);
+    assert_true(empty($resTo['ok']) && ($resTo['code'] ?? '') === 'timeout_uncertain' && $transportCalls === 1, 'Lot 3 E-02 : Timeout incertain stoppe le fallback (1 seul appel, 0 double facturation)');
+
+    // 6. DocumentAccessGuard E-06 : parité SQL & isolation track_id pour delegue
+    $trGlsi = (int) $pdo->query("SELECT id FROM academic_tracks WHERE code = 'GLSI' LIMIT 1")->fetchColumn();
+    $trTr   = (int) $pdo->query("SELECT id FROM academic_tracks WHERE code = 'TR' LIMIT 1")->fetchColumn();
+    $uDelGlsi = ['id' => $stuId, 'role' => 'delegue', 'department' => 'Genie Informatique', 'level' => 'DUT2', 'track_id' => $trGlsi, 'is_active' => true];
+    $docTr    = ['id' => 9999, 'department' => 'Genie Informatique', 'level' => 'DUT2', 'visibility_scope' => 'promotion', 'track_id' => $trTr, 'is_active' => true, 'deleted_at' => null];
+    assert_true(!DocumentAccessGuard::canManage($uDelGlsi, $docTr) && !DocumentAccessGuard::canDelete($uDelGlsi, $docTr), 'Lot 2/8 E-06 : Délégué GLSI ne peut pas modifier/supprimer un doc TR');
+    $mgrFilter = DocumentAccessGuard::buildManageableSqlFilter($uDelGlsi, 'd');
+    assert_true(strpos($mgrFilter['sql'], 'd.track_id') !== false, 'Lot 2/8 E-06 : buildManageableSqlFilter filtre aussi track_id pour delegue');
+
+    // 7. Lot 9 : JobQueue — rejet doc_reindex, idempotence, fencing lease_owner, cancel, Stage 4 403
+    $jBadType = JobQueue::submit($pdo, $stuLive, 'doc_reindex', [], 'reindex', 'auto', 'idem-bad', 5, $config);
+    assert_true(empty($jBadType['ok']) && ($jBadType['status'] ?? 0) === 422, 'Lot 9 E-06 : job_type doc_reindex rejeté (422)');
+
+    $pdo->prepare("INSERT INTO knowledge_documents (title, category, department, level, visibility_scope, source_info, raw_content, created_by) VALUES ('Doc Job Test', 'cours', 'Genie Informatique', 'DUT2', 'promotion', 'T', 'Contenu test job', ?) RETURNING id")->execute([$stuId]);
+    $jobDocId = (int) $pdo->query("SELECT id FROM knowledge_documents WHERE title = 'Doc Job Test' ORDER BY id DESC LIMIT 1")->fetchColumn();
+    $jSub1 = JobQueue::submit($pdo, $stuLive, 'multi_doc_analysis', [$jobDocId], 'Résume', 'auto', 'idem-key-1', 5, $config);
+    $jSub2 = JobQueue::submit($pdo, $stuLive, 'multi_doc_analysis', [$jobDocId], 'Résume', 'auto', 'idem-key-1', 5, $config);
+    assert_true(!empty($jSub1['ok']) && !empty($jSub2['idempotent_hit']) && (int) $jSub1['job']['id'] === (int) $jSub2['job']['id'], 'Lot 9 : Soumission job idempotente par idempotency_key');
+
+    $jid = (int) $jSub1['job']['id'];
+    $pdo->prepare("UPDATE async_jobs SET status = 'running', lease_owner = 'worker-A', lease_expires_at = CURRENT_TIMESTAMP + INTERVAL '2 minutes' WHERE id = ?")->execute([$jid]);
+    assert_true(!JobQueue::heartbeat($pdo, $jid, 50, 'Intrusion', null, 120, 'worker-B'), 'Lot 9 E-07 : Fencing lease_owner bloque un worker concurrent');
+    assert_true(JobQueue::heartbeat($pdo, $jid, 50, 'OK', null, 120, 'worker-A'), 'Lot 9 E-07 : Heartbeat valide pour le worker propriétaire du lease');
+
+    $pdo->prepare("UPDATE async_jobs SET status = 'completed', progress_pct = 100 WHERE id = ?")->execute([$jid]);
+    $pdo->prepare("INSERT INTO async_job_results (job_id, user_id, result_markdown) VALUES (?, ?, 'Résultat confidentiel')")->execute([$jid, $stuId]);
+    // Soft-delete du document après fin du job -> Étape 4 DOIT refuser l'accès au résultat (403) !
+    $pdo->prepare("UPDATE knowledge_documents SET is_active = FALSE, deleted_at = CURRENT_TIMESTAMP WHERE id = ?")->execute([$jobDocId]);
+    $resStage4 = JobQueue::getResult($pdo, $stuLive, $jid, $config);
+    assert_true(empty($resStage4['ok']) && ($resStage4['status'] ?? 0) === 403, 'Lot 9 Étape 4 : Résultat job refusé (403) après suppression logique du document source');
+
+    $pdo->rollBack();
+} catch (Throwable $e) {
+    if ($pdo->inTransaction()) {
+        $pdo->rollBack();
+    }
+    assert_true(false, 'Test transactionnel Lots 3/6/9 : ' . $e->getMessage());
+}
+
 echo "\nRésultat : $passed réussi(s), $failed échoué(s).\n";
 exit($failed > 0 ? 1 : 0);

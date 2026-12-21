@@ -23,11 +23,12 @@ RUN { \
     && mkdir -p /var/lib/php/sessions /var/www/logs \
     && chown -R www-data:www-data /var/lib/php/sessions /var/www/logs
 
-# 4. Copie du Frontend et du Backend
+# 4. Copie du Frontend, du Backend et des scripts CLI opérateurs
 COPY Frontend/ /var/www/html/
 COPY Backend/ /var/www/backend/
+COPY scripts/ /var/www/scripts/
 
-# 5. Exposition sécurisée de /api et /health.php via Apache
+# 5. Exposition sécurisée de /api et /health.php via Apache (bloque tous les modules internes)
 RUN { \
         echo "Alias /api /var/www/backend"; \
         echo "Alias /health.php /var/www/backend/health.php"; \
@@ -36,9 +37,21 @@ RUN { \
         echo "    Options -Indexes"; \
         echo "    AllowOverride None"; \
         echo "    Require all granted"; \
-        echo "    <FilesMatch \"^(config|bootstrap|mailer|init_db|rag|ai_core|file_tools|memory)\\.php$|schema\\.sql$\">"; \
+        echo "    <FilesMatch \"^(config|bootstrap|mailer|init_db|rag|ai_core|file_tools|memory|DocumentAccessGuard|Rbac|SessionManager)\\.php$|schema\\.sql$\">"; \
         echo "        Require all denied"; \
         echo "    </FilesMatch>"; \
+        echo "</Directory>"; \
+        echo "<Directory /var/www/backend/AI>"; \
+        echo "    Require all denied"; \
+        echo "</Directory>"; \
+        echo "<Directory /var/www/backend/Agents>"; \
+        echo "    Require all denied"; \
+        echo "</Directory>"; \
+        echo "<Directory /var/www/backend/Jobs>"; \
+        echo "    Require all denied"; \
+        echo "</Directory>"; \
+        echo "<Directory /var/www/backend/migrations>"; \
+        echo "    Require all denied"; \
         echo "</Directory>"; \
     } > /etc/apache2/conf-available/sekou.conf \
     && a2enconf sekou

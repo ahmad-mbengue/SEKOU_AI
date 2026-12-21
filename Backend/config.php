@@ -29,8 +29,9 @@ $dbParts = ($dbUrl !== false && $dbUrl !== '') ? parse_url($dbUrl) : [];
 return [
     'api_key'        => getenv('GEMINI_API_KEY') ?: '', 
     'allowed_origin' => getenv('ALLOWED_ORIGIN') ?: 'http://localhost:5500,http://127.0.0.1:5500', // origines frontend autorisées (séparées par des virgules)
-    'model'                => getenv('GEMINI_MODEL') ?: 'gemini-3.8-flash',   // Modèle Google AI Studio actif
-    'fallback_model'       => getenv('GEMINI_FALLBACK_MODEL') ?: 'gemini-3.1-flash-lite', // Modèle de secours
+    'model'                => getenv('GEMINI_MODEL') ?: 'gemini-3-flash-preview', // Modèle principal validé
+    'fallback_model'       => getenv('GEMINI_FALLBACK_MODEL') ?: 'gemini-3.1-flash-lite', // Modèle rapide / secours
+    'expert_model'         => getenv('GEMINI_EXPERT_MODEL') ?: (getenv('GEMINI_MODEL') ?: 'gemini-3-flash-preview'),
     'embedding_model'      => getenv('GEMINI_EMBEDDING_MODEL') ?: 'gemini-embedding-001',   // Modèle d'embeddings RAG (rapide et fiable en français)
     'embedding_dims'       => (int) (getenv('GEMINI_EMBEDDING_DIMS') ?: 768),             // Dimension compatible pgvector(768)
     'image_model'          => getenv('GEMINI_IMAGE_MODEL') ?: 'gemini-3.1-flash-image',   // Modèle d'image Gemini (si facturation active)
@@ -43,6 +44,21 @@ return [
         fn($e) => strtolower(trim($e)),
         explode(',', (string) (getenv('ADMIN_EMAILS') ?: ''))
     ))),
+    'admin_emails_role'      => getenv('ADMIN_EMAILS_ROLE') ?: 'admin', // Moindre privilège transitoire avant bootstrap super_admin
+    'allowed_departments'    => array_values(array_filter(array_map(
+        'trim',
+        explode(',', (string) (getenv('ALLOWED_DEPARTMENTS') ?: 'Genie Informatique,ESP'))
+    ))),
+    'quota_enforcement_mode' => getenv('QUOTA_ENFORCEMENT_MODE') ?: 'observe', // observe | enforce
+    'session_driver'         => getenv('SESSION_DRIVER') ?: 'file',            // file | pgsql (activer pgsql après vérif Render)
+    'async_jobs_enabled'     => filter_var(getenv('ASYNC_JOBS_ENABLED') !== false ? getenv('ASYNC_JOBS_ENABLED') : 'true', FILTER_VALIDATE_BOOLEAN),
+    'orchestrator_enabled'   => filter_var(getenv('ORCHESTRATOR_ENABLED') !== false ? getenv('ORCHESTRATOR_ENABLED') : 'true', FILTER_VALIDATE_BOOLEAN),
+    'providers' => [
+        'gemini' => ['enabled' => true],
+        // Claude et OpenAI restent STRICTEMENT DÉSACTIVÉS au lancement (Lot 5)
+        'claude' => ['enabled' => false, 'api_key' => getenv('CLAUDE_API_KEY') ?: ''],
+        'openai' => ['enabled' => false, 'api_key' => getenv('OPENAI_API_KEY') ?: ''],
+    ],
     'esp_department' => getenv('ESP_DEPARTMENT') ?: 'Genie Informatique',
     'esp_level'      => getenv('ESP_LEVEL') ?: '2A',
     'cookie_secure'   => $cookieSecureEnv !== false && $cookieSecureEnv !== ''

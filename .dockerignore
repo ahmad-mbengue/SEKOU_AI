@@ -7,6 +7,9 @@ logs/
 Thumbs.db
 .vscode/
 .idea/
-scripts/
+scripts/test_sekou.php
+scripts/test_frontend.mjs
+scripts/benchmark_rag.php
+scripts/migrate_mysql_to_pgsql.php
 README.md
 render.yaml

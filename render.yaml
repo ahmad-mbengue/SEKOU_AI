@@ -15,7 +15,7 @@ services:
       - key: GEMINI_API_KEY
         sync: false
       - key: GEMINI_MODEL
-        value: gemini-3.8-flash
+        value: gemini-3-flash-preview
       - key: GEMINI_FALLBACK_MODEL
         value: gemini-3.1-flash-lite
       - key: GEMINI_EMBEDDING_MODEL
@@ -24,6 +24,20 @@ services:
         value: "768"
       - key: ADMIN_EMAILS
         sync: false
+      - key: ADMIN_EMAILS_ROLE
+        value: admin
+      - key: ALLOWED_DEPARTMENTS
+        value: Genie Informatique,ESP
+      - key: QUOTA_ENFORCEMENT_MODE
+        value: observe
+      - key: SESSION_DRIVER
+        value: file
+      - key: ASYNC_JOBS_ENABLED
+        value: "false"
+      - key: ORCHESTRATOR_ENABLED
+        value: "true"
+      - key: TRUST_PROXY
+        value: "true"
       - key: ESP_DEPARTMENT
         value: Genie Informatique
       - key: ESP_LEVEL

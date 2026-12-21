@@ -25,11 +25,17 @@ function require_post(): void {
 }
 
 function client_ip(): string {
-    $forwarded = $_SERVER['HTTP_X_FORWARDED_FOR'] ?? '';
-    if ($forwarded !== '') {
-        $first = trim(explode(',', $forwarded)[0]);
-        if (filter_var($first, FILTER_VALIDATE_IP)) {
-            return $first;
+    $trustProxy = filter_var(getenv('TRUST_PROXY') ?: false, FILTER_VALIDATE_BOOLEAN);
+    if ($trustProxy) {
+        $forwarded = trim((string) ($_SERVER['HTTP_X_FORWARDED_FOR'] ?? ''));
+        if ($forwarded !== '') {
+            // M-02 : prend l'IP la plus à droite ajoutée par le reverse proxy de confiance (anti-spoofing client)
+            $parts = array_reverse(array_map('trim', explode(',', $forwarded)));
+            foreach ($parts as $ip) {
+                if (filter_var($ip, FILTER_VALIDATE_IP)) {
+                    return $ip;
+                }
+            }
         }
     }
     return $_SERVER['REMOTE_ADDR'] ?? 'inconnue';
@@ -55,25 +61,33 @@ function check_new_password(string $password, string $confirm): void {
 }
 
 function find_user(string $email) {
-    $st = db()->prepare('SELECT id, name, email, password_hash, role, department, level, email_verified_at FROM users WHERE email = ?');
+    $st = db()->prepare(
+        'SELECT id, name, email, password_hash, role, department, level, track_id,
+                is_active, disabled_at, disabled_reason, session_version, email_verified_at
+         FROM users WHERE email = ?'
+    );
     $st->execute([$email]);
     return $st->fetch(PDO::FETCH_ASSOC);
 }
 
 function start_session(array $u): void {
-    session_regenerate_id(true);
-    $_SESSION['user_id'] = (int) $u['id'];
+    SessionManager::bindAuthenticatedUser($u);
 }
 
 function user_payload(array $u): array {
+    global $config;
+    $effRole = DocumentAccessGuard::resolveRole($u, $config) ?? 'student';
     return [
-        'id'              => (int) $u['id'],
-        'name'            => $u['name'],
-        'email'           => $u['email'],
-        'role'            => $u['role'] ?? 'student',
-        'department'      => $u['department'] ?? 'Genie Informatique',
-        'level'           => $u['level'] ?? '2A',
-        'can_manage_docs' => is_doc_manager($u),
+        'id'                  => (int) $u['id'],
+        'name'                => $u['name'],
+        'email'               => $u['email'],
+        'role'                => $effRole,
+        'department'          => $u['department'] ?? 'Genie Informatique',
+        'level'               => $u['level'] ?? '2A',
+        'track_id'            => isset($u['track_id']) && $u['track_id'] !== null ? (int) $u['track_id'] : null,
+        'can_manage_docs'     => is_doc_manager($u),
+        'can_view_monitoring' => Rbac::hasPermission($u, 'monitoring.view_general', $config),
+        'is_super_admin'      => $effRole === 'super_admin',
     ];
 }
 
@@ -177,14 +191,7 @@ function check_code(int $userId, string $purpose, string $code): bool {
 switch ($action) {
 
     case 'me':
-        $uid = $_SESSION['user_id'] ?? null;
-        if (!$uid) {
-            fail(401, 'Non connecté.');
-        }
-        $u = get_user_record((int) $uid);
-        if (!$u) {
-            fail(401, 'Non connecté.');
-        }
+        $u = require_active_user();
         out(['user' => user_payload($u)]);
         break;
 
@@ -202,6 +209,9 @@ switch ($action) {
         throttle_hit($bucket);
 
         $u = find_user($email);
+        if ($u && array_key_exists('is_active', $u) && !$u['is_active']) {
+            fail(403, 'Ce compte a été désactivé. Contacte un administrateur.');
+        }
         if ($u && $u['email_verified_at'] !== null) {
             fail(409, 'Cette adresse email est déjà utilisée.');
         }
@@ -289,6 +299,12 @@ switch ($action) {
             fail(401, 'Email ou mot de passe incorrect.');
         }
 
+        if (array_key_exists('is_active', $u) && !$u['is_active']) {
+            $reason = trim((string) ($u['disabled_reason'] ?? ''));
+            $msg = 'Ce compte a été désactivé.' . ($reason !== '' ? " Motif : {$reason}" : '');
+            fail(403, $msg);
+        }
+
         if ($u['email_verified_at'] === null) { // bon mot de passe mais email jamais confirmé
             issue_code((int) $u['id'], 'verify', $email);
             http_response_code(403);
@@ -338,8 +354,10 @@ switch ($action) {
             fail(400, 'Code incorrect ou expiré.');
         }
 
-        db()->prepare('UPDATE users SET password_hash = ? WHERE id = ?')
+        // E-05 : réinitialiser le mot de passe révoque immédiatement toutes les sessions actives
+        db()->prepare('UPDATE users SET password_hash = ?, session_version = session_version + 1 WHERE id = ?')
             ->execute([password_hash($password, PASSWORD_DEFAULT), $u['id']]);
+        SessionManager::revokeUserSessions(db(), (int) $u['id']);
         db()->prepare('DELETE FROM rate_limits WHERE bucket = ?')->execute(['login:' . $email]); // lève un éventuel blocage
         out(['ok' => true]);
         break;

@@ -37,6 +37,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST'
     fail(415, 'Content-Type application/json requis.');
 }
 
+require_once __DIR__ . '/DocumentAccessGuard.php';
+require_once __DIR__ . '/Rbac.php';
+require_once __DIR__ . '/SessionManager.php';
+
 // Session : cookie gardé 30 jours, illisible par le JavaScript
 $lifetime = 60 * 60 * 24 * 30;
 ini_set('session.gc_maxlifetime', (string) $lifetime);
@@ -47,15 +51,19 @@ session_set_cookie_params([
     'secure'   => (bool) ($config['cookie_secure'] ?? false),
     'samesite' => $config['cookie_samesite'] ?? 'Lax',
 ]);
-session_start();
+SessionManager::configure($config, $lifetime);
+if (session_status() === PHP_SESSION_NONE && PHP_SAPI !== 'cli') {
+    session_start();
+}
+
+$GLOBALS['__sekou_pdo'] = null;
 
 function db(): PDO {
     global $config;
-    static $pdo = null;
-    if ($pdo === null) {
+    if ($GLOBALS['__sekou_pdo'] === null) {
         $c = $config['db'];
         try {
-            $pdo = new PDO(
+            $GLOBALS['__sekou_pdo'] = new PDO(
                 "pgsql:host={$c['host']};port={$c['port']};dbname={$c['name']}",
                 $c['user'],
                 $c['pass'],
@@ -67,40 +75,67 @@ function db(): PDO {
             fail(500, 'Connexion PostgreSQL impossible' . $detail);
         }
     }
-    return $pdo;
+    return $GLOBALS['__sekou_pdo'];
 }
 
-// Renvoie l'id de l'utilisateur connecté, sinon erreur 401.
-// On libère ensuite la session pour ne pas bloquer les autres requêtes pendant un appel long à l'IA.
-function require_user(): int {
-    $id = $_SESSION['user_id'] ?? null;
-    session_write_close();
-    if (!$id) {
-        fail(401, 'Non connecté.');
+// Libère la connexion PostgreSQL avant un appel HTTP long (Lot 4 : évite saturation pool)
+function db_release(): void {
+    $pdo = $GLOBALS['__sekou_pdo'] ?? null;
+    if ($pdo instanceof PDO && !$pdo->inTransaction()) {
+        $GLOBALS['__sekou_pdo'] = null;
     }
-    return (int) $id;
 }
 
 function get_user_record(int $uid): ?array {
-    $st = db()->prepare('SELECT id, name, email, role, department, level FROM users WHERE id = ?');
+    $st = db()->prepare(
+        'SELECT id, name, email, role, department, level, track_id, is_active, disabled_at, disabled_reason, session_version
+         FROM users WHERE id = ?'
+    );
     $st->execute([$uid]);
     $u = $st->fetch(PDO::FETCH_ASSOC);
     return $u ?: null;
 }
 
+// Renvoie l'utilisateur connecté et vérifie que son compte est actif et sa session non révoquée (Lot 6)
+function require_active_user(): array {
+    $sessSnapshot = $_SESSION ?? [];
+    $id = $sessSnapshot['user_id'] ?? null;
+    if (!$id) {
+        if (session_status() === PHP_SESSION_ACTIVE) {
+            session_write_close();
+        }
+        fail(401, 'Non connecté.');
+    }
+    $u = get_user_record((int) $id);
+    $check = SessionManager::validateActiveSession($sessSnapshot, $u);
+    if (empty($check['valid'])) {
+        SessionManager::invalidateCurrentSessionCookie();
+        $msg = $check['reason'] === 'account_disabled'
+            ? 'Ce compte a été désactivé. Contacte un administrateur.'
+            : 'Session expirée ou révoquée. Reconnecte-toi.';
+        fail(401, $msg);
+    }
+    if (session_status() === PHP_SESSION_ACTIVE) {
+        session_write_close();
+    }
+    return $u;
+}
+
+// Renvoie l'id de l'utilisateur connecté (vérifie aussi compte actif et session non révoquée).
+function require_user(): int {
+    $u = require_active_user();
+    return (int) $u['id'];
+}
+
 function is_doc_manager(array $u): bool {
     global $config;
-    if (in_array($u['role'] ?? 'student', ['admin', 'delegue'], true)) {
-        return true;
-    }
-    $email = strtolower(trim((string) ($u['email'] ?? '')));
-    return $email !== '' && in_array($email, $config['admin_emails'] ?? [], true);
+    return DocumentAccessGuard::isDocManager($u, $config);
 }
 
 function require_doc_manager(): array {
-    $uid = require_user();
-    $u = get_user_record($uid);
-    if (!$u || !is_doc_manager($u)) {
+    global $config;
+    $u = require_active_user();
+    if (!DocumentAccessGuard::isDocManager($u, $config)) {
         fail(403, 'Accès réservé aux délégués et administrateurs.');
     }
     return $u;

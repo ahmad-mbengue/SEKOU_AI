@@ -155,6 +155,13 @@
         </div>
 
         <div class="modal-body">
+            <div class="modal-tabs" id="docs-modal-tabs" role="tablist">
+                <button type="button" class="modal-tab active" data-tab="library">Bibliothèque ESP</button>
+                <button type="button" class="modal-tab" data-tab="monitoring" id="tab-monitoring-btn" hidden>Monitoring IA</button>
+                <button type="button" class="modal-tab" data-tab="workspace">Parcours & Analyses</button>
+            </div>
+
+            <div id="tab-panel-library" class="modal-tab-panel">
             <div id="docs-stats" class="docs-stats" hidden></div>
 
             <form id="docs-search-form" class="docs-search-bar">
@@ -164,7 +171,7 @@
             <div id="docs-search-results" class="docs-search-results" hidden></div>
 
             <div id="docs-readonly-note" class="docs-readonly-note" hidden>
-                Mode lecture seule. Les délégués ou administrateurs configurés (<code>ADMIN_EMAILS</code> / rôle DB) peuvent ajouter ou supprimer des documents.
+                Mode lecture seule. Les délégués ou administrateurs peuvent ajouter ou gérer les documents de leur périmètre.
             </div>
 
             <form id="docs-create-form" class="docs-create-form" hidden>
@@ -187,8 +194,9 @@
                     <label class="docs-field">
                         <span>Portée</span>
                         <select id="doc-scope">
-                            <option value="Genie Informatique|2A">Génie Informatique · 2A</option>
-                            <option value="ESP|Tous">Toute l'ESP Dakar</option>
+                            <option value="promotion|Genie Informatique|2A">Ma promotion (Génie Info · 2A)</option>
+                            <option value="department|Genie Informatique|Tous">Tout le département (Génie Info)</option>
+                            <option value="esp|ESP|Tous">Toute l'ESP Dakar (Super Admin)</option>
                         </select>
                     </label>
                     <label class="docs-field">
@@ -221,6 +229,37 @@
                 <h3>Documents indexés (<span id="docs-count">0</span>)</h3>
             </div>
             <div id="docs-list" class="docs-list"></div>
+            </div>
+
+            <div id="tab-panel-monitoring" class="modal-tab-panel" hidden>
+                <div class="mon-toolbar">
+                    <label>Période :
+                        <select id="mon-period">
+                            <option value="day">24 heures</option>
+                            <option value="week">7 jours</option>
+                            <option value="month" selected>30 jours</option>
+                        </select>
+                    </label>
+                    <button type="button" id="mon-refresh-btn" class="btn-mini">Actualiser</button>
+                </div>
+                <div id="mon-content" class="mon-content">Chargement du monitoring IA…</div>
+            </div>
+
+            <div id="tab-panel-workspace" class="modal-tab-panel" hidden>
+                <div class="ws-section">
+                    <h3>Mon parcours académique (DUT / Licence)</h3>
+                    <p id="track-quota-info" class="docs-hint">Chargement des parcours…</p>
+                    <div class="ws-row">
+                        <select id="student-track-select"></select>
+                        <button type="button" id="save-track-btn" class="btn-primary-mini">Enregistrer le parcours</button>
+                    </div>
+                </div>
+                <div class="ws-section">
+                    <h3>Analyses multi-documents en arrière-plan</h3>
+                    <p class="docs-hint">Tes tâches continuent même si tu quittes la page.</p>
+                    <div id="async-jobs-list" class="docs-list"></div>
+                </div>
+            </div>
         </div>
     </div>
 </div>
@@ -298,6 +337,12 @@
             </button>
             <textarea id="text" rows="1" placeholder="Demande à Sekou…" autocomplete="off" aria-label="Ton message"></textarea>
             <div class="composer-right">
+                <select id="ai-mode-select" class="ai-mode-select" aria-label="Niveau IA" title="Niveau de traitement IA (Auto par défaut)">
+                    <option value="auto" selected>Auto</option>
+                    <option value="fast">Rapide</option>
+                    <option value="advanced">Avancé</option>
+                    <option value="expert">Expert</option>
+                </select>
                 <button type="button" id="mic" class="icon-btn" aria-label="Dicter un message">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
                 </button>

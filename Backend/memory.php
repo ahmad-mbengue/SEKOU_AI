@@ -465,7 +465,8 @@ function sekou_summarize_older_messages(
     array $olderMessages,
     string $existingSummary,
     array $config,
-    bool $allowLlm = true
+    bool $allowLlm = true,
+    int $uid = 0
 ): string {
     if (empty($olderMessages)) {
         return trim($existingSummary);
@@ -493,10 +494,10 @@ function sekou_summarize_older_messages(
         ];
         $models = array_values(array_unique(array_filter([
             $config['fallback_model'] ?? null,
-            $config['model'] ?? 'gemini-3.8-flash',
+            $config['model'] ?? 'gemini-3-flash-preview',
         ])));
         if (!empty($models)) {
-            [$status, $res] = sekou_ask_gemini($payload, $config, $models, false, 18);
+            [$status, $res] = sekou_ask_gemini($payload, $config, $models, false, 18, 'summary', $uid > 0 ? $uid : null);
             if ($status === 200 && is_string($res)) {
                 $data = json_decode($res, true);
                 $sum = trim((string) ($data['candidates'][0]['content']['parts'][0]['text'] ?? ''));
@@ -621,9 +622,18 @@ function sekou_prepare_conversation_context(
             error_log('Conversation memory columns read fallback: ' . $e->getMessage());
         }
 
-        // Charge uniquement les messages de cette conversation vérifiée comme appartenant à $uid
+        // Lot 4 : chargement borné (60 derniers messages) + purge SQL des images base64 en RAM (messages originaux intacts en base)
         $stMsgs = $pdo->prepare(
-            'SELECT id, role, content FROM messages WHERE conversation_id = ? ORDER BY id ASC'
+            "SELECT id, role,
+                    CASE WHEN position('[[SEKOU_RENDERED_IMAGE:' IN content) > 0
+                         THEN regexp_replace(content, '\[\[SEKOU_RENDERED_IMAGE:[^\]]+\]\]', '[Image générée]', 'g')
+                         ELSE content END AS content
+             FROM (
+                 SELECT id, role, content FROM messages
+                 WHERE conversation_id = ?
+                 ORDER BY id DESC LIMIT 60
+             ) recent
+             ORDER BY id ASC"
         );
         $stMsgs->execute([$convId]);
         $allMessages = $stMsgs->fetchAll(PDO::FETCH_ASSOC);
@@ -649,7 +659,7 @@ function sekou_prepare_conversation_context(
         ));
         if (count($unsummarized) >= 6 && $lastOlderId > $convState['summary_up_to_msg_id']) {
             // Synthèse LLM par lots de 6+ messages anciens pour éviter un surcoût latence à chaque tour
-            $summary = sekou_summarize_older_messages($unsummarized, $summary, $config, true);
+            $summary = sekou_summarize_older_messages($unsummarized, $summary, $config, true, $uid);
             $convState['summary'] = $summary;
             $convState['summary_up_to_msg_id'] = $lastOlderId;
             try {

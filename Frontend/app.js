@@ -1255,15 +1255,23 @@ async function send(message = "") {
   activeGeneration = reqState;
   setBusy(true);
 
+  const aiModeEl = document.getElementById("ai-mode-select");
+  const selectedAiMode = aiModeEl ? aiModeEl.value : "auto";
+
   try {
     const r = await postJson("/chat.php", {
       conversation_id: id,
       message,
       mode: wasImageMode ? "image" : "chat",
+      ai_mode: selectedAiMode,
       files: currentFiles.map(f => ({ name: f.name, type: f.type, data: f.data }))
     }, { signal: controller.signal });
     const data = await r.json();
-    if (!r.ok) throw new Error(data.error);
+    if (!r.ok) {
+      const err = new Error(data.error || "Erreur serveur.");
+      err.alternatives = data.alternatives || [];
+      throw err;
+    }
     thinking.stop();
     if (reqState.aborted || id !== conversationId) return;
 
@@ -1312,6 +1320,20 @@ async function send(message = "") {
         cachePill.textContent = "⚡ Réponse rapide (cache)";
         srcBox.appendChild(cachePill);
       }
+      if (data.meta?.routing_notice) {
+        const noticePill = document.createElement("span");
+        noticePill.className = "msg-source-pill";
+        noticePill.textContent = data.meta.routing_notice;
+        srcBox.appendChild(noticePill);
+      }
+      wait.appendChild(srcBox);
+    } else if (data.meta?.routing_notice) {
+      const srcBox = document.createElement("div");
+      srcBox.className = "msg-sources";
+      const noticePill = document.createElement("span");
+      noticePill.className = "msg-source-pill";
+      noticePill.textContent = data.meta.routing_notice;
+      srcBox.appendChild(noticePill);
       wait.appendChild(srcBox);
     }
 
@@ -1339,6 +1361,26 @@ async function send(message = "") {
       send(message);
     });
     wait.appendChild(retry);
+    if (Array.isArray(e?.alternatives) && e.alternatives.length > 0) {
+      const altModes = [...e.alternatives, { mode: "auto", label: "Auto" }];
+      altModes.forEach((alt) => {
+        const altBtn = document.createElement("button");
+        altBtn.type = "button";
+        altBtn.className = "retry-btn";
+        altBtn.style.marginLeft = "6px";
+        altBtn.textContent = `Passer en ${alt.label}`;
+        altBtn.addEventListener("click", () => {
+          if (busy) return;
+          if (aiModeEl) aiModeEl.value = alt.mode;
+          meBubble.remove();
+          wait.remove();
+          attachedFiles = currentFiles;
+          renderAttachments();
+          send(message);
+        });
+        wait.appendChild(altBtn);
+      });
+    }
     if (handsFree) startListening();
   }
 }
@@ -1550,6 +1592,23 @@ async function loadDocs() {
     if (docsReadonlyNote) docsReadonlyNote.hidden = canManage;
     if (docsCountEl) docsCountEl.textContent = String(docs.length);
 
+    const tabMonBtn = document.getElementById("tab-monitoring-btn");
+    if (tabMonBtn) tabMonBtn.hidden = !Boolean(data.can_view_monitoring);
+
+    // Adapte les options de portée du formulaire au rôle réel (contrôlé aussi côté serveur)
+    const scopeEl = document.getElementById("doc-scope");
+    if (scopeEl && data.role) {
+      const isSuper = Boolean(data.is_super_admin);
+      const isAdmin = data.role === "admin" || isSuper;
+      Array.from(scopeEl.options).forEach((opt) => {
+        const sc = (opt.value || "").split("|")[0];
+        if (sc === "esp") opt.hidden = !isSuper;
+        else if (sc === "department") opt.hidden = !isAdmin;
+        else opt.hidden = false;
+      });
+      if (scopeEl.selectedOptions[0]?.hidden) scopeEl.selectedIndex = 0;
+    }
+
     if (docsStatsEl) {
       if (canManage && data.stats) {
         docsStatsEl.hidden = false;
@@ -1601,7 +1660,16 @@ async function loadDocs() {
       viewBtn.textContent = "Voir";
       actionsWrap.appendChild(viewBtn);
 
-      if (canManage) {
+      const dlBtn = document.createElement("button");
+      dlBtn.type = "button";
+      dlBtn.className = "doc-view-btn";
+      dlBtn.textContent = "Télécharger";
+      dlBtn.addEventListener("click", () => {
+        window.open(`${API}/docs.php?action=download&id=${doc.id}`, "_blank", "noopener");
+      });
+      actionsWrap.appendChild(dlBtn);
+
+      if (doc.can_delete) {
         const delBtn = document.createElement("button");
         delBtn.type = "button";
         delBtn.className = "doc-del-btn";
@@ -1611,7 +1679,7 @@ async function loadDocs() {
           try {
             const dr = await postJson("/docs.php?action=delete", { id: doc.id });
             if (!dr.ok) throw new Error((await dr.json()).error || "Erreur.");
-            showToast("Document supprimé de la base RAG.");
+            showToast("Document retiré de la base RAG (suppression logique).");
             loadDocs();
           } catch (err) {
             showToast("Erreur : " + err.message);
@@ -1627,7 +1695,7 @@ async function loadDocs() {
       const chunkCount = Number(doc.chunk_count ?? 0);
       [
         DOC_CATEGORY_LABELS[doc.category] || doc.category,
-        `${doc.department} · ${doc.level}`,
+        `${doc.department} · ${doc.level}` + (doc.visibility_scope ? ` (${doc.visibility_scope})` : ""),
         `${chunkCount} extrait(s)` + (chunkCount > 0 ? ` (${embCount} vectorisé(s))` : ""),
         doc.source_info ? `Source : ${doc.source_info}` : null,
       ].filter(Boolean).forEach((label) => {
@@ -1753,7 +1821,10 @@ async function importKnowledgeFiles(fileList) {
   const titleEl = document.getElementById("doc-title");
   const submitBtn = document.getElementById("doc-submit-btn");
 
-  const [department, level] = (scopeEl?.value || "Genie Informatique|2A").split("|");
+  const scopeParts = (scopeEl?.value || "promotion|Genie Informatique|2A").split("|");
+  const visibility_scope = scopeParts.length === 3 ? scopeParts[0] : "promotion";
+  const department = scopeParts.length === 3 ? scopeParts[1] : scopeParts[0];
+  const level = scopeParts.length === 3 ? scopeParts[2] : (scopeParts[1] || "2A");
   const category = catEl?.value || "cours";
   const sourceBase = (srcEl?.value || "").trim();
 
@@ -1792,6 +1863,7 @@ async function importKnowledgeFiles(fileList) {
           category,
           department,
           level,
+          visibility_scope,
           source_info: sourceBase || file.webkitRelativePath || file.name,
           content: textContent,
         });
@@ -1802,6 +1874,7 @@ async function importKnowledgeFiles(fileList) {
           category,
           department,
           level,
+          visibility_scope,
           source_info: sourceBase || file.webkitRelativePath || file.name,
           file: {
             name: file.name,
@@ -1848,7 +1921,10 @@ docsCreateForm?.addEventListener("submit", async (e) => {
   const contentEl = document.getElementById("doc-content");
   const submitBtn = document.getElementById("doc-submit-btn");
 
-  const [department, level] = (scopeEl?.value || "Genie Informatique|2A").split("|");
+  const scopeParts = (scopeEl?.value || "promotion|Genie Informatique|2A").split("|");
+  const visibility_scope = scopeParts.length === 3 ? scopeParts[0] : "promotion";
+  const department = scopeParts.length === 3 ? scopeParts[1] : scopeParts[0];
+  const level = scopeParts.length === 3 ? scopeParts[2] : (scopeParts[1] || "2A");
   if (submitBtn) submitBtn.disabled = true;
   try {
     const r = await postJson("/docs.php?action=create", {
@@ -1856,6 +1932,7 @@ docsCreateForm?.addEventListener("submit", async (e) => {
       category: catEl?.value || "cours",
       department,
       level,
+      visibility_scope,
       source_info: srcEl?.value || "",
       content: contentEl?.value || "",
     });
@@ -1870,3 +1947,154 @@ docsCreateForm?.addEventListener("submit", async (e) => {
     if (submitBtn) submitBtn.disabled = false;
   }
 });
+
+// ===== Onglets intégrés au dashboard existant (Lots 7, 8, 9) =====
+const modalTabs = document.querySelectorAll("#docs-modal-tabs .modal-tab");
+const tabPanels = {
+  library: document.getElementById("tab-panel-library"),
+  monitoring: document.getElementById("tab-panel-monitoring"),
+  workspace: document.getElementById("tab-panel-workspace"),
+};
+
+modalTabs.forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const target = btn.dataset.tab;
+    modalTabs.forEach((b) => b.classList.toggle("active", b === btn));
+    Object.entries(tabPanels).forEach(([k, el]) => {
+      if (el) el.hidden = k !== target;
+    });
+    if (target === "monitoring") loadMonitoring();
+    if (target === "workspace") {
+      loadAcademicTracks();
+      loadAsyncJobs();
+    }
+  });
+});
+
+async function loadMonitoring() {
+  const box = document.getElementById("mon-content");
+  const period = document.getElementById("mon-period")?.value || "month";
+  if (!box) return;
+  box.textContent = "Chargement du monitoring IA…";
+  try {
+    const r = await api(`/monitoring.php?period=${encodeURIComponent(period)}`);
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || "Accès refusé.");
+    box.textContent = "";
+    const g = d.general || {};
+    const pills = [
+      `Appels : ${g.total_calls ?? 0}`,
+      `Succès : ${g.success_calls ?? 0}`,
+      `Erreurs fournisseur : ${g.provider_errors ?? 0}`,
+      `Timeouts incertains : ${g.uncertain_timeouts ?? 0}`,
+      `Fallbacks : ${g.fallback_calls ?? 0}`,
+      `Tokens IN : ${g.total_input_tokens ?? 0}`,
+      `Tokens OUT : ${g.total_output_tokens ?? 0}`,
+      `Latence moy / p95 : ${g.avg_latency_ms ?? 0} / ${g.p95_latency_ms ?? 0} ms`,
+    ];
+    const statsDiv = document.createElement("div");
+    statsDiv.className = "docs-stats";
+    pills.forEach((t) => {
+      const sp = document.createElement("span");
+      sp.className = "docs-stat-pill";
+      sp.textContent = t;
+      statsDiv.appendChild(sp);
+    });
+    box.appendChild(statsDiv);
+
+    if (d.can_view_financial && d.financial) {
+      const finTitle = document.createElement("h4");
+      finTitle.textContent = `Finances & Budgets (Super Admin · Quotas : ${d.financial.quota_mode})`;
+      box.appendChild(finTitle);
+      (d.financial.cost_summary || []).forEach((c) => {
+        const p = document.createElement("p");
+        p.className = "docs-hint";
+        p.textContent = `${c.provider_code} — Estimé : ${c.estimated_usd} USD (${c.estimated_calls}) | Confirmé : ${c.confirmed_usd} USD (${c.confirmed_calls}) | Non vérifiable : ${c.unverifiable_calls} appel(s)`;
+        box.appendChild(p);
+      });
+      (d.financial.budgets || []).forEach((b) => {
+        if (!b.has_budget) return;
+        const p = document.createElement("p");
+        p.className = "docs-hint";
+        p.textContent = `Budget ${b.provider_code} : ${b.total_tracked_usd} / ${b.monthly_limit_usd} USD (${b.utilization_pct} % · statut ${b.threshold_level})`;
+        box.appendChild(p);
+      });
+      if (Array.isArray(d.financial.missing_pricing_models) && d.financial.missing_pricing_models.length > 0) {
+        const warn = document.createElement("p");
+        warn.className = "docs-readonly-note";
+        warn.textContent = "Attention : tarif absent dans ai_model_pricing pour : "
+          + d.financial.missing_pricing_models.map((m) => `${m.provider_code}/${m.model_key}`).join(", ")
+          + " (coûts marqués non vérifiables tant que non configurés).";
+        box.appendChild(warn);
+      }
+    }
+  } catch (err) {
+    box.textContent = "Monitoring indisponible : " + err.message;
+  }
+}
+
+document.getElementById("mon-refresh-btn")?.addEventListener("click", loadMonitoring);
+document.getElementById("mon-period")?.addEventListener("change", loadMonitoring);
+
+async function loadAcademicTracks() {
+  const sel = document.getElementById("student-track-select");
+  const info = document.getElementById("track-quota-info");
+  if (!sel || !info) return;
+  try {
+    const r = await api("/academic.php?action=referential");
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || "Erreur.");
+    sel.textContent = "";
+    (d.tracks || []).forEach((tr) => {
+      const opt = document.createElement("option");
+      opt.value = String(tr.id);
+      opt.textContent = `${tr.code} — ${tr.name}`;
+      if (Number(d.user_track_id) === Number(tr.id)) opt.selected = true;
+      sel.appendChild(opt);
+    });
+    info.textContent = `Modifications de parcours ce mois : ${d.track_changes_used ?? 0} / ${d.track_changes_max ?? 3} (le choix initial ne compte pas).`;
+  } catch (err) {
+    info.textContent = "Impossible de charger les parcours : " + err.message;
+  }
+}
+
+document.getElementById("save-track-btn")?.addEventListener("click", async () => {
+  const sel = document.getElementById("student-track-select");
+  if (!sel || !sel.value) return;
+  try {
+    const r = await postJson("/academic.php?action=set_track", { track_id: Number(sel.value) });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || "Erreur.");
+    showToast(d.message || "Parcours mis à jour !");
+    loadAcademicTracks();
+  } catch (err) {
+    showToast("Erreur : " + err.message);
+  }
+});
+
+async function loadAsyncJobs() {
+  const list = document.getElementById("async-jobs-list");
+  if (!list) return;
+  try {
+    const r = await api("/jobs.php?action=list");
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || "Erreur.");
+    const jobs = d.jobs || [];
+    list.textContent = "";
+    if (!jobs.length) {
+      const p = document.createElement("p");
+      p.className = "chat-list-empty";
+      p.textContent = "Aucune tâche d'analyse asynchrone en cours.";
+      list.appendChild(p);
+      return;
+    }
+    jobs.forEach((j) => {
+      const card = document.createElement("div");
+      card.className = "doc-card";
+      card.textContent = `#${j.id} · ${j.job_type} — ${j.status} (${j.progress_pct} %) · ${j.current_step || ""}`;
+      list.appendChild(card);
+    });
+  } catch (err) {
+    list.textContent = "Tâches indisponibles : " + err.message;
+  }
+}

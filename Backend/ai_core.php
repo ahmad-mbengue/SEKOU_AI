@@ -53,24 +53,68 @@ function sekou_normalize_question(string $text): string {
     return trim($norm);
 }
 
-function sekou_rag_version(string $department, string $level): string {
+function sekou_rag_version_for_user(array $user, ?array $cfg = null): ?string {
+    $filter = DocumentAccessGuard::buildReadableSqlFilter($user, 'd', $cfg);
+    if (($filter['sql'] ?? '1 = 0') === '1 = 0') {
+        return null;
+    }
     try {
-        $st = db()->prepare(
-            "SELECT COUNT(*)::text || ':' || COALESCE(MAX(updated_at)::text, '')
-             FROM knowledge_documents
-             WHERE is_active = TRUE
-               AND (department = ? OR department = 'ESP')
-               AND (level = ? OR level = 'Tous')"
-        );
-        $st->execute([$department, $level]);
-        return (string) ($st->fetchColumn() ?: '0:');
+        $sql = "SELECT md5(COALESCE(string_agg(
+                    d.id::text || ':' || to_char(d.updated_at AT TIME ZONE 'UTC', 'YYYYMMDDHH24MISSUS')
+                    || ':' || d.visibility_scope || ':' || d.department || ':' || d.level,
+                    ',' ORDER BY d.id
+                ), ''))
+                FROM knowledge_documents d
+                WHERE {$filter['sql']}";
+        $st = db()->prepare($sql);
+        $st->execute($filter['params']);
+        $hash = $st->fetchColumn();
+        return is_string($hash) && $hash !== '' ? $hash : null;
     } catch (Throwable $e) {
-        return '0:';
+        error_log('sekou_rag_version_for_user error (cache disabled): ' . $e->getMessage());
+        return null; // Jamais '0:' en cas d'erreur SQL
     }
 }
 
-function sekou_cache_key(string $question, string $department, string $level, string $ragVersion): string {
-    return hash('sha256', 'v3|' . $department . '|' . $level . '|' . $ragVersion . '|' . sekou_normalize_question($question));
+function sekou_rag_version(string $department, string $level): ?string {
+    $filter = DocumentAccessGuard::buildScopeSqlFilter('student', $department, $level, 'd');
+    if (($filter['sql'] ?? '1 = 0') === '1 = 0') {
+        return null;
+    }
+    try {
+        $sql = "SELECT md5(COALESCE(string_agg(
+                    d.id::text || ':' || to_char(d.updated_at AT TIME ZONE 'UTC', 'YYYYMMDDHH24MISSUS')
+                    || ':' || d.visibility_scope || ':' || d.department || ':' || d.level,
+                    ',' ORDER BY d.id
+                ), ''))
+                FROM knowledge_documents d
+                WHERE {$filter['sql']}";
+        $st = db()->prepare($sql);
+        $st->execute($filter['params']);
+        $hash = $st->fetchColumn();
+        return is_string($hash) && $hash !== '' ? $hash : null;
+    } catch (Throwable $e) {
+        return null;
+    }
+}
+
+function sekou_cache_invalidate_scope(string $visibilityScope, string $department, string $level): void {
+    try {
+        $pdo = db();
+        if ($visibilityScope === 'esp') {
+            $pdo->exec('DELETE FROM qa_cache');
+        } elseif ($visibilityScope === 'department') {
+            $pdo->prepare('DELETE FROM qa_cache WHERE department = ?')->execute([$department]);
+        } else {
+            $pdo->prepare('DELETE FROM qa_cache WHERE department = ? AND level = ?')->execute([$department, $level]);
+        }
+    } catch (Throwable $e) {
+        error_log('qa_cache invalidate ignored: ' . $e->getMessage());
+    }
+}
+
+function sekou_cache_key(string $question, string $department, string $level, string $ragVersion, string $scopeBucket = 'student'): string {
+    return hash('sha256', 'v4|' . $scopeBucket . '|' . $department . '|' . $level . '|' . $ragVersion . '|' . sekou_normalize_question($question));
 }
 
 function sekou_is_cacheable(string $message, array $files, array $history): bool {
@@ -294,29 +338,25 @@ function sekou_log_chat(array $entry): void {
     }
 }
 
-// Envoie une requête à Gemini avec le modèle indiqué et renvoie [code HTTP, réponse brute, erreur cURL]
-function sekou_call_gemini(array $payload, array $config, string $model, int $timeoutSeconds = 45): array {
-    $url = 'https://generativelanguage.googleapis.com/v1beta/models/' . $model . ':generateContent';
-    $ch = curl_init($url);
-    curl_setopt_array($ch, [
-        CURLOPT_POST           => true,
-        CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_CONNECTTIMEOUT => 10,
-        CURLOPT_TIMEOUT        => $timeoutSeconds,
-        CURLOPT_IPRESOLVE      => CURL_IPRESOLVE_V4,       // Force IPv4
-        CURLOPT_HTTP_VERSION   => CURL_HTTP_VERSION_1_1,   // Évite blocage HTTP/2
-        CURLOPT_SSL_VERIFYPEER => true,
-        CURLOPT_HTTPHEADER     => [
-            'content-type: application/json',
-            'x-goog-api-key: ' . $config['api_key'],
-        ],
-        CURLOPT_POSTFIELDS     => json_encode($payload, JSON_UNESCAPED_UNICODE),
+function sekou_call_gemini(array $payload, array $config, string $model, int $timeoutSeconds = 45, string $operationType = 'image_gen', ?int $userId = null): array {
+    require_once __DIR__ . '/AI/AiGateway.php';
+    $gw = new AiGateway($config);
+    $res = $gw->generateWithRouting([
+        'user'                => $userId ? ['id' => $userId] : null,
+        'operation_type'      => $operationType,
+        'resolved_tier'       => 'advanced',
+        'explicit_candidates' => [['provider' => 'gemini', 'model' => $model, 'is_fallback_allowed' => false]],
+        'payload'             => $payload,
+        'allow_search'        => false,
+        'timeout_seconds'     => $timeoutSeconds,
+        'skip_quota'          => true,
     ]);
-    $response = curl_exec($ch);
-    $status   = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-    $err      = curl_error($ch);
-    curl_close($ch);
-    return [$status, $response, $err];
+    $resp = $res['response'] ?? null;
+    if ($resp instanceof AiResponse) {
+        $raw = !empty($resp->rawDecoded) ? json_encode($resp->rawDecoded, JSON_UNESCAPED_UNICODE) : false;
+        return [$resp->httpStatus, $raw, $resp->error?->message ?? ''];
+    }
+    return [(int) ($res['http_status'] ?? 0), false, (string) ($res['error'] ?? 'Fournisseur Gemini indisponible.')];
 }
 
 function sekou_ask_gemini(
@@ -324,46 +364,33 @@ function sekou_ask_gemini(
     array $config,
     array $models,
     bool $allowSearch = true,
-    int $timeoutSeconds = 45
+    int $timeoutSeconds = 45,
+    string $operationType = 'chat',
+    ?int $userId = null
 ): array {
     set_time_limit(max(120, $timeoutSeconds * 2 + 20));
-    $useSearch = $allowSearch && (bool) ($config['use_search'] ?? false);
-    $status    = 0;
-    $response  = false;
-    $err       = '';
-    $lastModel = $models[0] ?? ($config['model'] ?? 'gemini-3.8-flash');
-
-    $totalModels = count($models);
-    foreach ($models as $mIdx => $model) {
-        $lastModel = $model;
-        $hasNextModel = ($mIdx < $totalModels - 1);
-        $callTimeout = $hasNextModel ? min($timeoutSeconds, 25) : $timeoutSeconds;
-        for ($try = 0; $try < 2; $try++) {
-            $body = $useSearch ? $payload + ['tools' => [['google_search' => new stdClass()]]] : $payload;
-            [$status, $response, $err] = sekou_call_gemini($body, $config, $model, $callTimeout);
-
-            if ($useSearch && in_array($status, [400, 403, 429], true)) {
-                [$status, $response, $err] = sekou_call_gemini($payload, $config, $model, $callTimeout);
-            }
-            if ($status === 200) {
-                return [$status, $response, $err, $model];
-            }
-            // En cas de timeout réseau (status=0) avec un modèle de secours disponible, bascule immédiatement sans attendre 2x
-            if ($status === 0 && $hasNextModel) {
-                break;
-            }
-            if (!in_array($status, [0, 429, 500, 503], true)) {
-                return [$status, $response, $err, $model];
-            }
-            if ($try === 0) {
-                sleep(2);
-            }
-        }
+    require_once __DIR__ . '/AI/AiGateway.php';
+    $candidates = array_map(fn($m) => ['provider' => 'gemini', 'model' => (string) $m, 'is_fallback_allowed' => true], $models);
+    $gw = new AiGateway($config);
+    $res = $gw->generateWithRouting([
+        'user'                => $userId ? ['id' => $userId] : null,
+        'operation_type'      => $operationType,
+        'resolved_tier'       => $operationType === 'summary' ? 'fast' : 'advanced',
+        'explicit_candidates' => $candidates,
+        'payload'             => $payload,
+        'allow_search'        => $allowSearch,
+        'timeout_seconds'     => $timeoutSeconds,
+        'skip_quota'          => true,
+    ]);
+    $resp = $res['response'] ?? null;
+    if ($resp instanceof AiResponse) {
+        $raw = !empty($resp->rawDecoded) ? json_encode($resp->rawDecoded, JSON_UNESCAPED_UNICODE) : false;
+        return [$resp->httpStatus, $raw, $resp->error?->message ?? '', $resp->modelKey];
     }
-    return [$status, $response, $err, $lastModel];
+    return [(int) ($res['http_status'] ?? 0), false, (string) ($res['error'] ?? 'Erreur fournisseur'), (string) ($models[0] ?? ($config['model'] ?? ''))];
 }
 
-function sekou_extract_document_text(string $mimeType, string $base64Data, string $fileName, array $config): string {
+function sekou_extract_document_text(string $mimeType, string $base64Data, string $fileName, array $config, ?int $userId = null): string {
     if (empty($config['api_key'])) {
         fail(500, "Clé API Gemini non configurée pour l'extraction PDF.");
     }
@@ -394,8 +421,8 @@ function sekou_extract_document_text(string $mimeType, string $base64Data, strin
         ]],
     ];
 
-    $models = array_values(array_filter([$config['model'] ?? 'gemini-3.8-flash', $config['fallback_model'] ?? null]));
-    [$status, $response, $err] = sekou_ask_gemini($payload, $config, $models, false, 75);
+    $models = array_values(array_filter([$config['model'] ?? 'gemini-3-flash-preview', $config['fallback_model'] ?? null]));
+    [$status, $response, $err] = sekou_ask_gemini($payload, $config, $models, false, 75, 'extract', $userId);
 
     if ($status === 0) {
         fail(502, "Impossible de joindre Gemini pour lire {$fileName} ($err).");
@@ -435,6 +462,10 @@ function sekou_generate_image(string $prompt, array $config, array $referenceFil
     $hfKey   = trim((string) ($config['hf_api_key'] ?? ''));
     $hfModel = trim((string) ($config['hf_image_model'] ?? 'black-forest-labs/FLUX.1-schnell'));
     if ($hfKey !== '' && empty($referenceFiles)) {
+        if (function_exists('db_release')) {
+            db_release();
+        }
+        $tImg = microtime(true);
         $ch = curl_init('https://router.huggingface.co/hf-inference/models/' . $hfModel);
         curl_setopt_array($ch, [
             CURLOPT_POST           => true,
@@ -452,9 +483,13 @@ function sekou_generate_image(string $prompt, array $config, array $referenceFil
             ]),
         ]);
         $bin    = curl_exec($ch);
-        $status = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $status = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
         $ctype  = (string) curl_getinfo($ch, CURLINFO_CONTENT_TYPE);
         curl_close($ch);
+        if (class_exists('UsageAndCostLogger') && function_exists('db')) {
+            $okImg = ($status === 200 && is_string($bin) && strlen($bin) > 500 && strpos($ctype, 'image/') === 0);
+            UsageAndCostLogger::logCallAndCost(db(), ['operation_type' => 'image_gen'], new AiResponse($okImg, 'huggingface', $hfModel, $status, latencyMs: (int) round((microtime(true) - $tImg) * 1000)));
+        }
         if ($status === 200 && is_string($bin) && strlen($bin) > 500 && strpos($ctype, 'image/') === 0) {
             $mime = explode(';', $ctype)[0];
             return [
@@ -538,8 +573,7 @@ function sekou_generate_image(string $prompt, array $config, array $referenceFil
         }
     }
 
-    // Enrichissement automatique si le prompt est court (< 16 mots) ou libre, pour éviter un rendu générique
-    $pollPrompt = $prompt;
+    // Enrichissement automatique si le prompt est court (< 16 mots) ou libre (bug L542 corrigé : ne plus écraser $pollPrompt)
     if (empty($referenceFiles) && str_word_count($pollPrompt) < 16) {
         $enrichPayload = [
             'contents' => [[
@@ -551,8 +585,8 @@ function sekou_generate_image(string $prompt, array $config, array $referenceFil
                 ]],
             ]],
         ];
-        $textModels = array_values(array_filter([$config['model'] ?? 'gemini-3.8-flash', $config['fallback_model'] ?? null]));
-        [$eStatus, $eRes] = sekou_ask_gemini($enrichPayload, $config, $textModels, false, 25);
+        $textModels = array_values(array_filter([$config['model'] ?? 'gemini-3-flash-preview', $config['fallback_model'] ?? null]));
+        [$eStatus, $eRes] = sekou_ask_gemini($enrichPayload, $config, $textModels, false, 25, 'image_prompt');
         if ($eStatus === 200 && $eRes) {
             $eJson = json_decode($eRes, true);
             $enriched = trim((string) ($eJson['candidates'][0]['content']['parts'][0]['text'] ?? ''));
@@ -575,6 +609,10 @@ function sekou_generate_image(string $prompt, array $config, array $referenceFil
     }
 
     for ($attempt = 0; $attempt < 2; $attempt++) {
+        if (function_exists('db_release')) {
+            db_release();
+        }
+        $tPoll = microtime(true);
         $ch = curl_init($url);
         $opts = [
             CURLOPT_RETURNTRANSFER => true,
@@ -591,11 +629,16 @@ function sekou_generate_image(string $prompt, array $config, array $referenceFil
         }
         curl_setopt_array($ch, $opts);
         $bin    = curl_exec($ch);
-        $status = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $status = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
         $ctype  = strtolower((string) curl_getinfo($ch, CURLINFO_CONTENT_TYPE));
         curl_close($ch);
 
-        if ($status === 200 && is_string($bin) && strlen($bin) > 4000 && strpos($ctype, 'image/') === 0) {
+        $okPoll = ($status === 200 && is_string($bin) && strlen($bin) > 4000 && strpos($ctype, 'image/') === 0);
+        if (class_exists('UsageAndCostLogger') && function_exists('db')) {
+            UsageAndCostLogger::logCallAndCost(db(), ['operation_type' => 'image_gen'], new AiResponse($okPoll, 'pollinations', 'pollinations-flux', $status, latencyMs: (int) round((microtime(true) - $tPoll) * 1000)));
+        }
+
+        if ($okPoll) {
             $mime = explode(';', $ctype)[0];
             $ext  = $mime === 'image/png' ? 'png' : 'jpg';
             return [

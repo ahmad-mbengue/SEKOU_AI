@@ -912,3 +912,49 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
 @media (prefers-color-scheme: light) {
   .md-table tbody tr:nth-child(even) { background: rgba(15, 23, 42, .025); }
 }
+
+
+/* Sélecteur de niveau Model Router & Onglets intégrés dashboard (Lots 5, 7, 8, 9) */
+.ai-mode-select {
+  height: 32px;
+  border-radius: 16px;
+  border: 1px solid var(--border, #d8dee9);
+  background: var(--surface, #fff);
+  color: var(--text, #1f2937);
+  font-size: 12px;
+  font-weight: 500;
+  padding: 0 8px;
+  cursor: pointer;
+}
+.modal-tabs {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--border, #e5e7eb);
+  padding-bottom: 8px;
+  flex-wrap: wrap;
+}
+.modal-tab {
+  background: transparent;
+  border: 1px solid var(--border, #d8dee9);
+  border-radius: 999px;
+  padding: 6px 12px;
+  font-size: 12.5px;
+  cursor: pointer;
+  color: inherit;
+}
+.modal-tab.active {
+  background: var(--accent, #2563eb);
+  color: #fff;
+  border-color: transparent;
+}
+.mon-toolbar, .ws-row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.ws-section {
+  margin-bottom: 18px;
+}
