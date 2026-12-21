@@ -921,127 +921,725 @@
     return cleaned;
   }
 
+  function isFlowchartUseCaseDiagram(rawCode) {
+    const s = String(rawCode || "").trim();
+    if (!/^(?:flowchart|graph)\b/im.test(s)) return false;
+    const hasSubgraph = /\bsubgraph\b/i.test(s);
+    const hasStickOrActor = /\bstick\s*man\b|«actor»|<<actor>>|\bumlActor\b/i.test(s);
+    const hasIncludeOrUc = /«(?:include|extend)»|<<(?:include|extend)>>|\(\["[^"]+"\]\)/i.test(s);
+    return hasSubgraph && (hasStickOrActor || (hasIncludeOrUc && /\b(?:syst[eè]me|logiciel|gab|plateforme|application)\b/i.test(s)));
+  }
+
   function isUseCaseDiagram(rawCode) {
     const s = String(rawCode || "").trim();
     if (/^\s*usecaseDiagram\b/im.test(s)) return true;
     const hasUsecase = /^\s*(?:usecase\s+|\([^)\n]+\)\s+as\s+[A-Za-z0-9_]+)/im.test(s);
     const hasActorOrPkg = /^\s*(?:actor\s+|package\s+|rectangle\s+|system\s+)/im.test(s);
-    return hasUsecase && hasActorOrPkg;
+    if (hasUsecase && hasActorOrPkg) return true;
+    return isFlowchartUseCaseDiagram(s);
   }
 
-  function transpileUseCaseToMermaid(rawCode) {
-    const lines = String(rawCode || "").replace(/\r\n?/g, "\n").split("\n");
+  function parseUseCaseModel(rawCode) {
+    const src = String(rawCode || "").replace(/\r\n?/g, "\n").trim();
     const actors = new Map();
     const usecases = new Map();
-    const packages = []; // { id, title, ucIds: [] }
+    const packages = [];
     const pkgStack = [];
     const edges = [];
     let autoId = 0;
 
     const ensureId = (alias, fallbackPrefix) => safeMermaidId(alias, `${fallbackPrefix}_${++autoId}`);
+    const cleanUcText = (t) =>
+      cleanDiagramLabel(t)
+        .replace(/\\n/g, " ")
+        .replace(/\(\s*stick\s*man\s*\)/gi, "")
+        .replace(/👤|🖥️/g, "")
+        .replace(/\s+/g, " ")
+        .trim();
 
-    for (const rawLine of lines) {
-      const line = rawLine.trim();
-      if (!line) continue;
-      if (/^(?:usecaseDiagram|@startuml|@enduml|left\s+to\s+right|top\s+to\s+bottom|skinparam\b|title\b|'|\/\/|%%)/i.test(line)) {
-        continue;
+    if (isFlowchartUseCaseDiagram(src)) {
+      const lines = src.split("\n");
+      const insidePkgIds = new Set();
+      const rawNodes = new Map();
+
+      const registerFlowNode = (tok) => {
+        const t = String(tok || "").trim();
+        const pats = [
+          { re: /^([A-Za-z0-9_-]+)\s*\(\["([^"]+)"\]\)$/, isOval: true },
+          { re: /^([A-Za-z0-9_-]+)\s*\(\[([^\]]+)\]\)$/, isOval: true },
+          { re: /^([A-Za-z0-9_-]+)\s*\["([^"]+)"\]$/, isOval: false },
+          { re: /^([A-Za-z0-9_-]+)\s*\[([^\]]+)\]$/, isOval: false },
+          { re: /^([A-Za-z0-9_-]+)\s*\("([^"]+)"\)$/, isOval: true },
+          { re: /^([A-Za-z0-9_-]+)$/, isOval: false },
+        ];
+        for (const p of pats) {
+          const m = t.match(p.re);
+          if (m) {
+            const id = ensureId(m[1], "n");
+            const rawLbl = m[2] || "";
+            const prev = rawNodes.get(id);
+            if (!prev || rawLbl) {
+              rawNodes.set(id, { id, rawLbl: rawLbl || prev?.rawLbl || id, isOval: p.isOval || Boolean(prev?.isOval) });
+            }
+            if (pkgStack.length > 0) {
+              insidePkgIds.add(id);
+              const curPkg = pkgStack[pkgStack.length - 1];
+              if (!curPkg.ucIds.includes(id)) curPkg.ucIds.push(id);
+            }
+            return id;
+          }
+        }
+        return null;
+      };
+
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line || /^(?:flowchart|graph|classDef|class\s|style\s|linkStyle|%%)/i.test(line)) continue;
+        if (/^end$/i.test(line)) {
+          if (pkgStack.length > 0) pkgStack.pop();
+          continue;
+        }
+        const sg = line.match(/^subgraph\s+(?:[A-Za-z0-9_-]+\s*\["([^"]+)"\]|"([^"]+)"|(.+))$/i);
+        if (sg) {
+          const title = cleanUcText(sg[1] || sg[2] || sg[3] || "Système");
+          const pkg = { id: ensureId(`pkg_${packages.length + 1}`, "pkg"), title, ucIds: [] };
+          packages.push(pkg);
+          pkgStack.push(pkg);
+          continue;
+        }
+        const rel = line.match(/^(.+?)\s*(?:-\.\s*"([^"]*)"\s*\.->|-\.->\|"([^"]*)"\||-\.->\|([^|]*)\||-->\|"([^"]*)"\||-->\|([^|]*)\||---\|"([^"]*)"\||-\.->|-->|---)\s*(.+)$/);
+        if (rel) {
+          const from = registerFlowNode(rel[1]);
+          const to = registerFlowNode(rel[8]);
+          const lbl = cleanUcText(rel[2] || rel[3] || rel[4] || rel[5] || rel[6] || rel[7] || "");
+          const isDotted = line.includes("-.->") || line.includes(".->");
+          if (from && to) edges.push({ left: from, op: isDotted ? "..>" : "--", right: to, lbl });
+          continue;
+        }
+        registerFlowNode(line);
       }
 
-      // Fermeture d'un bloc package / rectangle / system
-      if (line === "}") {
-        if (pkgStack.length > 0) pkgStack.pop();
-        continue;
+      for (const n of rawNodes.values()) {
+        if (insidePkgIds.has(n.id) || n.isOval) {
+          usecases.set(n.id, { id: n.id, label: cleanUcText(n.rawLbl) || n.id });
+        } else {
+          const stereoMatch = n.rawLbl.match(/(?:<<|«)([^>»]+)(?:>>|»)/);
+          const stereo = stereoMatch ? `«${stereoMatch[1].trim()}»` : "";
+          const label = cleanUcText(n.rawLbl.replace(/(?:<<|«)[^>»]+(?:>>|»)/g, ""));
+          actors.set(n.id, { id: n.id, label: label || n.id, stereo });
+        }
       }
-
-      // Ouverture package / rectangle / system "Nom" {
-      const pkgMatch = line.match(/^(?:package|rectangle|system|boundary)\s+(?:"([^"]+)"|'([^']+)'|([^{\n]+?))(?:\s+as\s+([A-Za-z0-9_]+))?\s*\{\s*$/i);
-      if (pkgMatch) {
-        const title = cleanDiagramLabel(pkgMatch[1] || pkgMatch[2] || pkgMatch[3] || "Système");
-        const id = ensureId(pkgMatch[4] || `pkg_${packages.length + 1}`, "pkg");
-        const pkg = { id, title, ucIds: [] };
-        packages.push(pkg);
-        pkgStack.push(pkg);
-        continue;
-      }
-
-      // Déclaration actor : actor "Label" as ID <<Stereotype>> | actor :Label: as ID | actor ID as "Label" | actor ID
-      const actorQuoted = line.match(/^actor\s+(?:"([^"]+)"|'([^']+)'|:([^:]+):)\s+as\s+([A-Za-z0-9_]+)(?:\s*(<<[^>]+>>|«[^»]+»))?\s*$/i);
-      if (actorQuoted) {
-        const label = cleanDiagramLabel(actorQuoted[1] || actorQuoted[2] || actorQuoted[3]);
-        const id = ensureId(actorQuoted[4], "actor");
-        const stereo = cleanDiagramLabel(actorQuoted[5] || "");
-        actors.set(id, { id, label, stereo });
-        continue;
-      }
-      const actorReverse = line.match(/^actor\s+([A-Za-z0-9_]+)\s+as\s+(?:"([^"]+)"|'([^']+)')(?:\s*(<<[^>]+>>|«[^»]+»))?\s*$/i);
-      if (actorReverse) {
-        const id = ensureId(actorReverse[1], "actor");
-        const label = cleanDiagramLabel(actorReverse[2] || actorReverse[3]);
-        const stereo = cleanDiagramLabel(actorReverse[4] || "");
-        actors.set(id, { id, label, stereo });
-        continue;
-      }
-      const actorSimple = line.match(/^actor\s+(?:"([^"]+)"|'([^']+)'|:([^:]+):|([A-Za-z0-9_]+))(?:\s*(<<[^>]+>>|«[^»]+»))?\s*$/i);
-      if (actorSimple) {
-        const rawName = actorSimple[1] || actorSimple[2] || actorSimple[3] || actorSimple[4];
-        const label = cleanDiagramLabel(rawName);
-        const id = ensureId(actorSimple[4] || rawName, "actor");
-        const stereo = cleanDiagramLabel(actorSimple[5] || "");
-        actors.set(id, { id, label, stereo });
-        continue;
-      }
-
-      // Déclaration usecase : usecase "Label" as UC1 | usecase (Label) as UC1 | (Label) as UC1
-      const ucQuoted = line.match(/^(?:usecase\s+)?(?:"([^"]+)"|'([^']+)'|\(([^)\n]+)\))\s+as\s+([A-Za-z0-9_]+)(?:\s*(<<[^>]+>>|«[^»]+»))?\s*$/i);
-      if (ucQuoted) {
-        const label = cleanDiagramLabel(ucQuoted[1] || ucQuoted[2] || ucQuoted[3]);
-        const id = ensureId(ucQuoted[4], "UC");
-        usecases.set(id, { id, label });
-        if (pkgStack.length > 0) pkgStack[pkgStack.length - 1].ucIds.push(id);
-        continue;
-      }
-      const ucReverse = line.match(/^usecase\s+([A-Za-z0-9_]+)\s+as\s+(?:"([^"]+)"|'([^']+)'|\(([^)\n]+)\))\s*$/i);
-      if (ucReverse) {
-        const id = ensureId(ucReverse[1], "UC");
-        const label = cleanDiagramLabel(ucReverse[2] || ucReverse[3] || ucReverse[4]);
-        usecases.set(id, { id, label });
-        if (pkgStack.length > 0) pkgStack[pkgStack.length - 1].ucIds.push(id);
-        continue;
-      }
-
-      // Relations : A --> B : label | A ..> B : <<include>> | A <|-- B | A -- B
-      const edgeMatch = line.match(/^([A-Za-z0-9_]+)\s*(<\|--|--\|>|<\.\.|\.\.>|<\.|\.>|<-+|-+>|---+|--)\s*([A-Za-z0-9_]+)(?:\s*:\s*(.+))?$/);
-      if (edgeMatch) {
-        const left = ensureId(edgeMatch[1], "n");
-        const op = edgeMatch[2];
-        const right = ensureId(edgeMatch[3], "n");
-        const lbl = cleanDiagramLabel(edgeMatch[4] || "");
-        edges.push({ left, op, right, lbl });
+    } else {
+      const lines = src.split("\n");
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line) continue;
+        if (/^(?:usecaseDiagram|@startuml|@enduml|left\s+to\s+right|top\s+to\s+bottom|skinparam\b|title\b|'|\/\/|%%)/i.test(line)) {
+          continue;
+        }
+        if (line === "}") {
+          if (pkgStack.length > 0) pkgStack.pop();
+          continue;
+        }
+        const pkgMatch = line.match(/^(?:package|rectangle|system|boundary)\s+(?:"([^"]+)"|'([^']+)'|([^{\n]+?))(?:\s+as\s+([A-Za-z0-9_]+))?\s*\{\s*$/i);
+        if (pkgMatch) {
+          const title = cleanUcText(pkgMatch[1] || pkgMatch[2] || pkgMatch[3] || "Système");
+          const id = ensureId(pkgMatch[4] || `pkg_${packages.length + 1}`, "pkg");
+          const pkg = { id, title, ucIds: [] };
+          packages.push(pkg);
+          pkgStack.push(pkg);
+          continue;
+        }
+        // Acteur système écrit comme rectangle "Nom" as ID <<actor>> / <<system>> (sans accolade)
+        const rectActor = line.match(/^rectangle\s+(?:"([^"]+)"|'([^']+)')\s+as\s+([A-Za-z0-9_]+)(?:\s*(<<[^>]+>>|«[^»]+»))?\s*$/i);
+        if (rectActor) {
+          const label = cleanUcText(rectActor[1] || rectActor[2]);
+          const id = ensureId(rectActor[3], "actor");
+          const stereo = cleanDiagramLabel(rectActor[4] || "«system»");
+          actors.set(id, { id, label, stereo, forceSystem: true });
+          continue;
+        }
+        const actorQuoted = line.match(/^actor\s+(?:"([^"]+)"|'([^']+)'|:([^:]+):)\s+as\s+([A-Za-z0-9_]+)(?:\s*(<<[^>]+>>|«[^»]+»))?\s*$/i);
+        if (actorQuoted) {
+          const label = cleanUcText(actorQuoted[1] || actorQuoted[2] || actorQuoted[3]);
+          const id = ensureId(actorQuoted[4], "actor");
+          const stereo = cleanDiagramLabel(actorQuoted[5] || "");
+          actors.set(id, { id, label, stereo });
+          continue;
+        }
+        const actorReverse = line.match(/^actor\s+([A-Za-z0-9_]+)\s+as\s+(?:"([^"]+)"|'([^']+)')(?:\s*(<<[^>]+>>|«[^»]+»))?\s*$/i);
+        if (actorReverse) {
+          const id = ensureId(actorReverse[1], "actor");
+          const label = cleanUcText(actorReverse[2] || actorReverse[3]);
+          const stereo = cleanDiagramLabel(actorReverse[4] || "");
+          actors.set(id, { id, label, stereo });
+          continue;
+        }
+        const actorSimple = line.match(/^actor\s+(?:"([^"]+)"|'([^']+)'|:([^:]+):|([A-Za-z0-9_]+))(?:\s*(<<[^>]+>>|«[^»]+»))?\s*$/i);
+        if (actorSimple) {
+          const rawName = actorSimple[1] || actorSimple[2] || actorSimple[3] || actorSimple[4];
+          const label = cleanUcText(rawName);
+          const id = ensureId(actorSimple[4] || rawName, "actor");
+          const stereo = cleanDiagramLabel(actorSimple[5] || "");
+          actors.set(id, { id, label, stereo });
+          continue;
+        }
+        const ucQuoted = line.match(/^(?:usecase\s+)?(?:"([^"]+)"|'([^']+)'|\(([^)\n]+)\))\s+as\s+([A-Za-z0-9_]+)(?:\s*(<<[^>]+>>|«[^»]+»))?\s*$/i);
+        if (ucQuoted) {
+          const label = cleanUcText(ucQuoted[1] || ucQuoted[2] || ucQuoted[3]);
+          const id = ensureId(ucQuoted[4], "UC");
+          usecases.set(id, { id, label });
+          if (pkgStack.length > 0) pkgStack[pkgStack.length - 1].ucIds.push(id);
+          continue;
+        }
+        const ucReverse = line.match(/^usecase\s+([A-Za-z0-9_]+)\s+as\s+(?:"([^"]+)"|'([^']+)'|\(([^)\n]+)\))\s*$/i);
+        if (ucReverse) {
+          const id = ensureId(ucReverse[1], "UC");
+          const label = cleanUcText(ucReverse[2] || ucReverse[3] || ucReverse[4]);
+          usecases.set(id, { id, label });
+          if (pkgStack.length > 0) pkgStack[pkgStack.length - 1].ucIds.push(id);
+          continue;
+        }
+        const edgeMatch = line.match(/^([A-Za-z0-9_]+)\s*(<\|--|--\|>|<\.\.|\.\.>|<\.|\.>|<-+|-+>|---+|--)\s*([A-Za-z0-9_]+)(?:\s*:\s*(.+))?$/);
+        if (edgeMatch) {
+          const left = ensureId(edgeMatch[1], "n");
+          const op = edgeMatch[2];
+          const right = ensureId(edgeMatch[3], "n");
+          const lbl = cleanUcText(edgeMatch[4] || "");
+          edges.push({ left, op, right, lbl });
+        }
       }
     }
 
+    // Classifie acteurs humains (Stick Man, à gauche) vs acteurs systèmes (Rectangle «system», à droite)
+    const primaryActors = [];
+    const systemActors = [];
+    for (const a of actors.values()) {
+      const isSystem =
+        Boolean(a.forceSystem) ||
+        /system|syst[eè]me|externe|service|api|banque|serveur|bdd|base\s+de\s+donn|paiement|sms|mail|erp|si\b/i.test(
+          `${a.stereo} ${a.label}`
+        );
+      if (isSystem) {
+        systemActors.push({ ...a, isSystem: true, stereo: a.stereo || "«system»" });
+      } else {
+        primaryActors.push({ ...a, isSystem: false });
+      }
+    }
+
+    const systemTitle = packages.length > 0 ? packages[0].title : "Système";
+    return {
+      systemTitle,
+      packages,
+      actors,
+      primaryActors,
+      systemActors,
+      usecases,
+      edges,
+    };
+  }
+
+  function wrapSvgText(text, maxChars) {
+    const words = String(text || "").trim().split(/\s+/).filter(Boolean);
+    if (!words.length) return [""];
+    const lines = [];
+    let cur = words[0];
+    for (let i = 1; i < words.length; i++) {
+      if ((cur + " " + words[i]).length <= maxChars) {
+        cur += " " + words[i];
+      } else {
+        lines.push(cur);
+        cur = words[i];
+      }
+    }
+    lines.push(cur);
+    return lines;
+  }
+
+  // Moteur SVG natif UML 2.5 pour Diagrammes de Cas d'Utilisation (vrais bonshommes Stick Man + ellipses + cadre système)
+  function renderUseCaseSvg(model, dark) {
+    const palette = dark
+      ? {
+          bg: "#161822",
+          sysFill: "#1b1f2e",
+          sysStroke: "#4b5e96",
+          sysTitle: "#e2e8f0",
+          ucFill: "#1e2948",
+          ucStroke: "#5b8def",
+          ucText: "#f1f5f9",
+          actorStroke: "#e2e8f0",
+          actorHead: "#475569",
+          actorText: "#f1f5f9",
+          sysActorFill: "#1e2436",
+          sysActorStroke: "#7c8db5",
+          line: "#94a3b8",
+          pillFill: "#161822",
+          pillStroke: "#475569",
+          pillText: "#cbd5e1",
+        }
+      : {
+          bg: "#ffffff",
+          sysFill: "#f8faff",
+          sysStroke: "#94a3b8",
+          sysTitle: "#0f172a",
+          ucFill: "#eef2ff",
+          ucStroke: "#3b63d6",
+          ucText: "#0f172a",
+          actorStroke: "#1e293b",
+          actorHead: "#cbd5e1",
+          actorText: "#0f172a",
+          sysActorFill: "#f1f5f9",
+          sysActorStroke: "#475569",
+          line: "#334155",
+          pillFill: "#ffffff",
+          pillStroke: "#cbd5e1",
+          pillText: "#334155",
+        };
+
+    const ucList = [...model.usecases.values()];
+    const ucIdSet = new Set(ucList.map((u) => u.id));
+
+    // Détecte les cas d'utilisation cibles de <<include>> / <<extend>> pour les placer en colonne 2 (à droite)
+    const secondaryUcIds = new Set();
+    const primaryUcIds = new Set();
+    for (const e of model.edges) {
+      const from = e.op.startsWith("<") ? e.right : e.left;
+      const to = e.op.startsWith("<") ? e.left : e.right;
+      if (ucIdSet.has(from) && ucIdSet.has(to)) {
+        if (/extend/i.test(e.lbl)) {
+          secondaryUcIds.add(from);
+        } else {
+          secondaryUcIds.add(to);
+        }
+      }
+      if (model.primaryActors.some((a) => a.id === from) && ucIdSet.has(to)) {
+        primaryUcIds.add(to);
+      }
+      if (model.primaryActors.some((a) => a.id === to) && ucIdSet.has(from)) {
+        primaryUcIds.add(from);
+      }
+    }
+
+    const col1Ucs = [];
+    const col2Ucs = [];
+    for (const u of ucList) {
+      if (secondaryUcIds.has(u.id) && !primaryUcIds.has(u.id)) {
+        col2Ucs.push(u);
+      } else {
+        col1Ucs.push(u);
+      }
+    }
+    // Si col2 a des éléments mais tous ont aussi un lien primaire, sépare quand même les cibles d'include pour éviter les croisements
+    if (col2Ucs.length === 0 && secondaryUcIds.size > 0 && ucList.length >= 3) {
+      for (let i = col1Ucs.length - 1; i >= 0; i--) {
+        if (secondaryUcIds.has(col1Ucs[i].id) && col1Ucs.length > 1) {
+          col2Ucs.unshift(col1Ucs.splice(i, 1)[0]);
+        }
+      }
+    }
+
+    const hasLeft = model.primaryActors.length > 0;
+    const hasRight = model.systemActors.length > 0;
+    const hasTwoCols = col2Ucs.length > 0;
+
+    const leftColX = 86;
+    const sysX = hasLeft ? 185 : 36;
+    const ucRx = 104;
+    const ucRy = 30;
+    const col1Cx = sysX + 140;
+    const col2Cx = col1Cx + 275;
+    const sysW = hasTwoCols ? 555 : 280;
+    const rightColX = sysX + sysW + 120;
+
+    const maxRows = Math.max(
+      1,
+      col1Ucs.length,
+      col2Ucs.length,
+      model.primaryActors.length,
+      model.systemActors.length
+    );
+    const rowStep = 94;
+    const sysTop = 26;
+    const contentTop = sysTop + 74;
+    const sysH = Math.max(200, maxRows * rowStep + 62);
+    const svgW = hasRight ? rightColX + 125 : sysX + sysW + 40;
+    const svgH = sysTop + sysH + 34;
+
+    const pos = new Map();
+
+    // Positionnement des acteurs humains (Stick Man) centrés verticalement à gauche
+    const placeColumn = (items, x, type) => {
+      if (!items.length) return;
+      const totalSpan = (items.length - 1) * rowStep;
+      const startY = sysTop + sysH / 2 - totalSpan / 2;
+      items.forEach((item, i) => {
+        pos.set(item.id, { x, y: startY + i * rowStep, type, item });
+      });
+    };
+
+    placeColumn(model.primaryActors, leftColX, "human");
+    placeColumn(model.systemActors, rightColX, "system");
+    placeColumn(col1Ucs, col1Cx, "usecase");
+    if (hasTwoCols) {
+      placeColumn(col2Ucs, col2Cx, "usecase");
+    }
+
+    const parts = [];
+    parts.push(
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${svgW} ${svgH}" width="${svgW}" height="${svgH}" role="img" aria-label="${escapeXmlAttr(model.systemTitle)}">`
+    );
+    parts.push(`<rect x="0" y="0" width="${svgW}" height="${svgH}" rx="10" fill="${palette.bg}" />`);
+
+    // 1. Cadre du système (System Boundary)
+    parts.push(
+      `<rect x="${sysX}" y="${sysTop}" width="${sysW}" height="${sysH}" rx="10" fill="${palette.sysFill}" stroke="${palette.sysStroke}" stroke-width="1.6" />`
+    );
+    parts.push(
+      `<text x="${sysX + sysW / 2}" y="${sysTop + 28}" text-anchor="middle" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="15" font-weight="700" fill="${palette.sysTitle}">${escapeXmlAttr(model.systemTitle)}</text>`
+    );
+
+    // Helper : point exact sur le bord d'un élément (ellipse, stick man ou rectangle système)
+    const boundaryPoint = (node, targetX, targetY) => {
+      const dx = targetX - node.x;
+      const dy = targetY - node.y;
+      if (node.type === "usecase") {
+        const denom = Math.sqrt((dx * dx) / (ucRx * ucRx) + (dy * dy) / (ucRy * ucRy)) || 1;
+        return { x: node.x + dx / denom, y: node.y + dy / denom };
+      }
+      if (node.type === "human") {
+        return { x: node.x + (dx >= 0 ? 22 : -22), y: node.y - 2 };
+      }
+      // system actor box (w=172, h=62)
+      const hw = 86;
+      const hh = 31;
+      const sx = dx !== 0 ? hw / Math.abs(dx) : Infinity;
+      const sy = dy !== 0 ? hh / Math.abs(dy) : Infinity;
+      const s = Math.min(sx, sy);
+      return { x: node.x + dx * s, y: node.y + dy * s };
+    };
+
+    // 2. Relations (dessinées sous les ellipses/acteurs pour une netteté parfaite)
+    const edgeLabelsSvg = [];
+    for (const e of model.edges) {
+      let fromId = e.left;
+      let toId = e.right;
+      if (e.op.startsWith("<")) {
+        fromId = e.right;
+        toId = e.left;
+      }
+      const p1 = pos.get(fromId);
+      const p2 = pos.get(toId);
+      if (!p1 || !p2) continue;
+
+      const start = boundaryPoint(p1, p2.x, p2.y);
+      const end = boundaryPoint(p2, p1.x, p1.y);
+      const isDep = e.op.includes(".") || /include|extend/i.test(e.lbl);
+      const isGen = e.op.includes("|");
+
+      if (isDep) {
+        const ang = Math.atan2(end.y - start.y, end.x - start.x);
+        const len = 10;
+        const a1x = end.x - len * Math.cos(ang - 0.45);
+        const a1y = end.y - len * Math.sin(ang - 0.45);
+        const a2x = end.x - len * Math.cos(ang + 0.45);
+        const a2y = end.y - len * Math.sin(ang + 0.45);
+        parts.push(
+          `<line x1="${start.x.toFixed(1)}" y1="${start.y.toFixed(1)}" x2="${end.x.toFixed(1)}" y2="${end.y.toFixed(1)}" stroke="${palette.line}" stroke-width="1.5" stroke-dasharray="6 4" />`
+        );
+        parts.push(
+          `<polyline points="${a1x.toFixed(1)},${a1y.toFixed(1)} ${end.x.toFixed(1)},${end.y.toFixed(1)} ${a2x.toFixed(1)},${a2y.toFixed(1)}" fill="none" stroke="${palette.line}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />`
+        );
+      } else if (isGen) {
+        const ang = Math.atan2(end.y - start.y, end.x - start.x);
+        const len = 12;
+        const a1x = end.x - len * Math.cos(ang - 0.45);
+        const a1y = end.y - len * Math.sin(ang - 0.45);
+        const a2x = end.x - len * Math.cos(ang + 0.45);
+        const a2y = end.y - len * Math.sin(ang + 0.45);
+        parts.push(
+          `<line x1="${start.x.toFixed(1)}" y1="${start.y.toFixed(1)}" x2="${((a1x + a2x) / 2).toFixed(1)}" y2="${((a1y + a2y) / 2).toFixed(1)}" stroke="${palette.line}" stroke-width="1.6" />`
+        );
+        parts.push(
+          `<polygon points="${end.x.toFixed(1)},${end.y.toFixed(1)} ${a1x.toFixed(1)},${a1y.toFixed(1)} ${a2x.toFixed(1)},${a2y.toFixed(1)}" fill="${palette.bg}" stroke="${palette.line}" stroke-width="1.6" />`
+        );
+      } else {
+        parts.push(
+          `<line x1="${start.x.toFixed(1)}" y1="${start.y.toFixed(1)}" x2="${end.x.toFixed(1)}" y2="${end.y.toFixed(1)}" stroke="${palette.line}" stroke-width="1.6" />`
+        );
+      }
+
+      if (e.lbl) {
+        const mx = (start.x + end.x) / 2;
+        const my = (start.y + end.y) / 2;
+        const textW = Math.max(54, e.lbl.length * 6.8 + 16);
+        edgeLabelsSvg.push(
+          `<g>` +
+            `<rect x="${(mx - textW / 2).toFixed(1)}" y="${(my - 11).toFixed(1)}" width="${textW.toFixed(1)}" height="22" rx="6" fill="${palette.pillFill}" stroke="${palette.pillStroke}" stroke-width="1" />` +
+            `<text x="${mx.toFixed(1)}" y="${(my + 4).toFixed(1)}" text-anchor="middle" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="11.5" font-weight="600" fill="${palette.pillText}">${escapeXmlAttr(e.lbl)}</text>` +
+          `</g>`
+        );
+      }
+    }
+
+    // 3. Ellipses des Cas d'Utilisation (UML 2.5)
+    for (const u of ucList) {
+      const p = pos.get(u.id);
+      if (!p) continue;
+      const lines = wrapSvgText(u.label, 22).slice(0, 3);
+      const lineH = 15;
+      const firstY = p.y - ((lines.length - 1) * lineH) / 2 + 4;
+      parts.push(
+        `<ellipse cx="${p.x}" cy="${p.y}" rx="${ucRx}" ry="${ucRy}" fill="${palette.ucFill}" stroke="${palette.ucStroke}" stroke-width="1.7" />`
+      );
+      lines.forEach((ln, idx) => {
+        parts.push(
+          `<text x="${p.x}" y="${(firstY + idx * lineH).toFixed(1)}" text-anchor="middle" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="12.5" font-weight="500" fill="${palette.ucText}">${escapeXmlAttr(ln)}</text>`
+        );
+      });
+    }
+
+    // 4. Acteurs humains : vrais bonshommes « Stick Man » UML 2.5
+    for (const a of model.primaryActors) {
+      const p = pos.get(a.id);
+      if (!p) continue;
+      const x = p.x;
+      const y = p.y - 6;
+      parts.push(
+        `<g class="uml-stickman">` +
+          `<circle cx="${x}" cy="${y - 20}" r="9.5" fill="${palette.actorHead}" stroke="${palette.actorStroke}" stroke-width="2" />` +
+          `<line x1="${x}" y1="${y - 10.5}" x2="${x}" y2="${y + 8}" stroke="${palette.actorStroke}" stroke-width="2.1" stroke-linecap="round" />` +
+          `<line x1="${x - 15}" y1="${y - 3}" x2="${x + 15}" y2="${y - 3}" stroke="${palette.actorStroke}" stroke-width="2.1" stroke-linecap="round" />` +
+          `<line x1="${x}" y1="${y + 8}" x2="${x - 12}" y2="${y + 24}" stroke="${palette.actorStroke}" stroke-width="2.1" stroke-linecap="round" />` +
+          `<line x1="${x}" y1="${y + 8}" x2="${x + 12}" y2="${y + 24}" stroke="${palette.actorStroke}" stroke-width="2.1" stroke-linecap="round" />` +
+        `</g>`
+      );
+      const nameLines = wrapSvgText(a.label, 18).slice(0, 2);
+      nameLines.forEach((ln, idx) => {
+        parts.push(
+          `<text x="${x}" y="${y + 40 + idx * 15}" text-anchor="middle" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="13" font-weight="600" fill="${palette.actorText}">${escapeXmlAttr(ln)}</text>`
+        );
+      });
+    }
+
+    // 5. Acteurs systèmes secondaires : rectangles UML «system»
+    for (const a of model.systemActors) {
+      const p = pos.get(a.id);
+      if (!p) continue;
+      const w = 172;
+      const h = 62;
+      const bx = p.x - w / 2;
+      const by = p.y - h / 2;
+      parts.push(
+        `<rect x="${bx}" y="${by}" width="${w}" height="${h}" rx="6" fill="${palette.sysActorFill}" stroke="${palette.sysActorStroke}" stroke-width="1.6" />`
+      );
+      parts.push(
+        `<text x="${p.x}" y="${by + 18}" text-anchor="middle" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="11" font-style="italic" fill="${palette.pillText}">${escapeXmlAttr(a.stereo || "«system»")}</text>`
+      );
+      const nameLines = wrapSvgText(a.label, 20).slice(0, 2);
+      const startY = by + (nameLines.length === 1 ? 42 : 36);
+      nameLines.forEach((ln, idx) => {
+        parts.push(
+          `<text x="${p.x}" y="${startY + idx * 15}" text-anchor="middle" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="12.5" font-weight="600" fill="${palette.actorText}">${escapeXmlAttr(ln)}</text>`
+        );
+      });
+    }
+
+    // 6. Étiquettes «include» / «extend» au premier plan
+    parts.push(...edgeLabelsSvg);
+    parts.push("</svg>");
+    return parts.join("");
+  }
+
+  function buildUseCaseDrawioXml(model, title) {
+    const cellsXml = [];
+    const cellIds = new Map();
+    let nextId = 2;
+
+    const sysId = String(nextId++);
+    const ucList = [...model.usecases.values()];
+    const sysH = Math.max(240, ucList.length * 85 + 70);
+    cellsXml.push(
+      `        <mxCell id="${sysId}" value="${escapeXmlAttr(model.systemTitle)}" style="swimlane;whiteSpace=wrap;html=1;startSize=30;fillColor=#f8faff;strokeColor=#64748b;" vertex="1" parent="1">\n` +
+      `          <mxGeometry x="220" y="40" width="380" height="${sysH}" as="geometry" />\n` +
+      `        </mxCell>`
+    );
+
+    model.primaryActors.forEach((a, idx) => {
+      const cid = String(nextId++);
+      cellIds.set(a.id, cid);
+      cellsXml.push(
+        `        <mxCell id="${cid}" value="${escapeXmlAttr(a.label)}" style="shape=umlActor;verticalLabelPosition=bottom;verticalAlign=top;html=1;outlineConnect=0;" vertex="1" parent="1">\n` +
+        `          <mxGeometry x="80" y="${90 + idx * 110}" width="34" height="64" as="geometry" />\n` +
+        `        </mxCell>`
+      );
+    });
+
+    ucList.forEach((u, idx) => {
+      const cid = String(nextId++);
+      cellIds.set(u.id, cid);
+      cellsXml.push(
+        `        <mxCell id="${cid}" value="${escapeXmlAttr(u.label)}" style="ellipse;whiteSpace=wrap;html=1;fillColor=#eef2ff;strokeColor=#2563eb;" vertex="1" parent="${sysId}">\n` +
+        `          <mxGeometry x="80" y="${50 + idx * 80}" width="220" height="54" as="geometry" />\n` +
+        `        </mxCell>`
+      );
+    });
+
+    model.systemActors.forEach((a, idx) => {
+      const cid = String(nextId++);
+      cellIds.set(a.id, cid);
+      const val = `${a.stereo || "«system»"}\n${a.label}`;
+      cellsXml.push(
+        `        <mxCell id="${cid}" value="${escapeXmlAttr(val)}" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f1f5f9;strokeColor=#475569;" vertex="1" parent="1">\n` +
+        `          <mxGeometry x="680" y="${100 + idx * 100}" width="170" height="62" as="geometry" />\n` +
+        `        </mxCell>`
+      );
+    });
+
+    model.edges.forEach((e) => {
+      const fromId = e.op.startsWith("<") ? e.right : e.left;
+      const toId = e.op.startsWith("<") ? e.left : e.right;
+      const src = cellIds.get(fromId);
+      const tgt = cellIds.get(toId);
+      if (!src || !tgt) return;
+      const eid = String(nextId++);
+      const isDep = e.op.includes(".") || /include|extend/i.test(e.lbl);
+      const style = isDep
+        ? "endArrow=open;endSize=10;dashed=1;html=1;strokeColor=#475569;"
+        : "endArrow=none;html=1;strokeColor=#334155;";
+      cellsXml.push(
+        `        <mxCell id="${eid}" value="${escapeXmlAttr(e.lbl)}" style="${style}" edge="1" parent="1" source="${src}" target="${tgt}">\n` +
+        `          <mxGeometry relative="1" as="geometry" />\n` +
+        `        </mxCell>`
+      );
+    });
+
+    const diagramName = escapeXmlAttr(title || model.systemTitle || "Cas d'utilisation UML");
+    return [
+      '<?xml version="1.0" encoding="UTF-8"?>',
+      '<mxfile host="app.diagrams.net" agent="Sekou AI">',
+      `  <diagram id="sekou-uc" name="${diagramName}">`,
+      '    <mxGraphModel dx="1200" dy="800" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1169" pageHeight="827">',
+      "      <root>",
+      '        <mxCell id="0" />',
+      '        <mxCell id="1" parent="0" />',
+      ...cellsXml,
+      "      </root>",
+      "    </mxGraphModel>",
+      "  </diagram>",
+      "</mxfile>",
+    ].join("\n");
+  }
+
+  function createUseCaseCard(rawCode, options = {}) {
+    const model = parseUseCaseModel(rawCode);
+    const title = options.titleOverride || "Diagramme de cas d'utilisation UML";
+    const subtitle = options.subtitle || "UML 2.5 · Stick Man natif";
+    const svgMarkup = renderUseCaseSvg(model, isDarkMode());
+
+    const card = document.createElement("div");
+    card.className = "viz-card mermaid-card usecase-card";
+
+    const head = document.createElement("div");
+    head.className = "viz-head";
+    const titles = document.createElement("div");
+    const hTitle = document.createElement("div");
+    hTitle.className = "viz-title";
+    hTitle.textContent = title;
+    const hSub = document.createElement("div");
+    hSub.className = "viz-subtitle";
+    hSub.textContent = subtitle;
+    titles.append(hTitle, hSub);
+
+    const actions = document.createElement("div");
+    actions.className = "viz-head-actions";
+
+    const expandBtn = document.createElement("button");
+    expandBtn.type = "button";
+    expandBtn.className = "mermaid-act-pill";
+    expandBtn.textContent = "Agrandir";
+
+    const codeBtn = document.createElement("button");
+    codeBtn.type = "button";
+    codeBtn.className = "mermaid-act-pill";
+    codeBtn.textContent = "Code";
+
+    const svgBtn = document.createElement("button");
+    svgBtn.type = "button";
+    svgBtn.className = "mermaid-act-pill";
+    svgBtn.textContent = "SVG";
+
+    const pngBtn = document.createElement("button");
+    pngBtn.type = "button";
+    pngBtn.className = "mermaid-act-pill";
+    pngBtn.textContent = "PNG";
+
+    const drawioBtn = document.createElement("button");
+    drawioBtn.type = "button";
+    drawioBtn.className = "mermaid-act-pill";
+    drawioBtn.textContent = "Draw.io";
+    drawioBtn.title = "Télécharger au format .drawio avec vrais acteurs UML";
+
+    actions.append(expandBtn, codeBtn, svgBtn, pngBtn, drawioBtn);
+    head.append(titles, actions);
+    card.appendChild(head);
+
+    const stage = document.createElement("div");
+    stage.className = "mermaid-stage";
+    stage.innerHTML = svgMarkup;
+    card.appendChild(stage);
+
+    const sourceBox = document.createElement("pre");
+    sourceBox.className = "md-pre mermaid-source";
+    sourceBox.hidden = true;
+    const sourceCode = document.createElement("code");
+    sourceCode.textContent = String(options.originalCode || rawCode || "").trim();
+    sourceBox.appendChild(sourceCode);
+    card.appendChild(sourceBox);
+
+    codeBtn.addEventListener("click", () => {
+      sourceBox.hidden = !sourceBox.hidden;
+      codeBtn.textContent = sourceBox.hidden ? "Code" : "Masquer";
+    });
+    expandBtn.addEventListener("click", () => openMermaidLightbox(stage.innerHTML, title));
+    svgBtn.addEventListener("click", () => {
+      const blob = new Blob([stage.innerHTML], { type: "image/svg+xml;charset=utf-8" });
+      const u = URL.createObjectURL(blob);
+      downloadDataUrl(u, "cas_utilisation_uml_sekou.svg");
+      setTimeout(() => URL.revokeObjectURL(u), 1000);
+    });
+    pngBtn.addEventListener("click", () => exportSvgAsPng(stage.querySelector("svg"), "cas_utilisation_uml_sekou.png"));
+    drawioBtn.addEventListener("click", () => {
+      const xml = buildUseCaseDrawioXml(model, title);
+      const blob = new Blob([xml], { type: "application/xml;charset=utf-8" });
+      const u = URL.createObjectURL(blob);
+      downloadDataUrl(u, "cas_utilisation_uml_sekou.drawio");
+      setTimeout(() => URL.revokeObjectURL(u), 1000);
+    });
+
+    return card;
+  }
+
+  function transpileUseCaseToMermaid(rawCode) {
+    const model = parseUseCaseModel(rawCode);
     const out = ["flowchart LR"];
-    const inAnyPkg = new Set(packages.flatMap((p) => p.ucIds));
+    const inAnyPkg = new Set(model.packages.flatMap((p) => p.ucIds));
     const humanActorIds = [];
     const sysActorIds = [];
     const ucIds = [];
 
-    for (const a of actors.values()) {
-      const isSystem = /system|syst[eè]me|externe|service|api|banque/i.test(`${a.stereo} ${a.label}`);
-      const fullLabel = a.stereo ? `${a.stereo} · ${a.label}` : a.label;
-      if (isSystem) {
-        out.push(`  ${a.id}["${fullLabel}"]`);
-        sysActorIds.push(a.id);
-      } else {
-        out.push(`  ${a.id}(["${fullLabel}"])`);
-        humanActorIds.push(a.id);
-      }
+    for (const a of model.primaryActors) {
+      out.push(`  ${a.id}(["${a.label}"])`);
+      humanActorIds.push(a.id);
     }
-
-    for (const pkg of packages) {
+    for (const a of model.systemActors) {
+      const fullLabel = a.stereo ? `${a.stereo} · ${a.label}` : a.label;
+      out.push(`  ${a.id}["${fullLabel}"]`);
+      sysActorIds.push(a.id);
+    }
+    for (const pkg of model.packages) {
       out.push(`  subgraph ${pkg.id}["${pkg.title}"]`);
       for (const uid of pkg.ucIds) {
-        const uc = usecases.get(uid);
+        const uc = model.usecases.get(uid);
         if (uc) {
           out.push(`    ${uc.id}(["${uc.label}"])`);
           ucIds.push(uc.id);
@@ -1049,45 +1647,25 @@
       }
       out.push("  end");
     }
-
-    for (const uc of usecases.values()) {
+    for (const uc of model.usecases.values()) {
       if (!inAnyPkg.has(uc.id)) {
         out.push(`  ${uc.id}(["${uc.label}"])`);
         ucIds.push(uc.id);
       }
     }
-
-    for (const e of edges) {
-      let from = e.left;
-      let to = e.right;
-      let arrow = "-->";
+    for (const e of model.edges) {
+      const from = e.op.startsWith("<") ? e.right : e.left;
+      const to = e.op.startsWith("<") ? e.left : e.right;
       const isDotted = e.op.includes(".");
-      if (e.op.startsWith("<")) {
-        from = e.right;
-        to = e.left;
-        arrow = isDotted ? "-.->" : "-->";
-      } else if (e.op === "--" || e.op === "---") {
-        arrow = "---";
-      } else if (isDotted) {
-        arrow = "-.->";
-      } else {
-        arrow = "-->";
-      }
-
+      const arrow = e.op === "--" || e.op === "---" ? "---" : (isDotted ? "-.->" : "-->");
       if (e.lbl) {
-        if (arrow === "-.->") {
-          out.push(`  ${from} -.->|"${e.lbl}"| ${to}`);
-        } else if (arrow === "---") {
-          out.push(`  ${from} ---|"${e.lbl}"| ${to}`);
-        } else {
-          out.push(`  ${from} -->|"${e.lbl}"| ${to}`);
-        }
+        if (arrow === "-.->") out.push(`  ${from} -.->|"${e.lbl}"| ${to}`);
+        else if (arrow === "---") out.push(`  ${from} ---|"${e.lbl}"| ${to}`);
+        else out.push(`  ${from} -->|"${e.lbl}"| ${to}`);
       } else {
         out.push(`  ${from} ${arrow} ${to}`);
       }
     }
-
-    // Styles visuels UML propres (acteurs vs cas d'utilisation)
     if (humanActorIds.length) {
       out.push("  classDef umlActor fill:#eef2ff,stroke:#3248c4,stroke-width:2px,color:#1e293b");
       out.push(`  class ${humanActorIds.join(",")} umlActor`);
@@ -1100,7 +1678,6 @@
       out.push("  classDef umlUseCase fill:#ffffff,stroke:#2563eb,stroke-width:1.5px,color:#0f172a");
       out.push(`  class ${ucIds.join(",")} umlUseCase`);
     }
-
     return out.join("\n");
   }
 
@@ -1124,6 +1701,8 @@
     if (/^(?:flowchart|graph)\b/im.test(s)) {
       // Remplace <<Stereotype>> par «Stereotype» (évite les erreurs de parsing SVG/HTML)
       s = s.replace(/<<([^<>\n]+)>>/g, "«$1»");
+      // Remplace les \n littéraux dans les chaînes quotées par de vrais espaces propres (évite l'affichage littéral "\n")
+      s = s.replace(/"([^"\n]*\\n[^"\n]*)"/g, (_, inner) => `"${inner.replace(/\\n/g, " · ")}"`);
 
       // Répare les labels carrés non quotés contenant parenthèses, slash ou deux-points : A[Label (Info) / détail]
       s = s.replace(
@@ -1526,6 +2105,12 @@
   }
 
   function createMermaidCard(rawCode, options = {}) {
+    // Pour tout diagramme de cas d'utilisation UML (usecaseDiagram ou flowchart avec acteurs UML),
+    // utilise directement le moteur natif UML 2.5 avec vrais bonshommes Stick Man !
+    if (isUseCaseDiagram(rawCode)) {
+      return createUseCaseCard(rawCode, options);
+    }
+
     const cleanCode = sanitizeMermaidCode(rawCode);
     const title = options.titleOverride || detectMermaidTitle(cleanCode, rawCode);
     const subtitle = options.subtitle || "Mermaid · interactif";
@@ -1692,13 +2277,13 @@
 
   function createPlantUmlCard(rawCode) {
     const trimmed = String(rawCode || "").replace(/\r\n?/g, "\n").trim();
-    // Si c'est un diagramme de cas d'utilisation PlantUML, on le rend localement via Mermaid (instantané et hors-ligne)
+    // Pour un diagramme de cas d'utilisation PlantUML : rendu natif UML 2.5 avec vrais bonshommes Stick Man (instantané & hors-ligne)
     if (isUseCaseDiagram(trimmed)) {
-      return createMermaidCard(trimmed, {
+      return createUseCaseCard(trimmed, {
         sourceLang: "plantuml",
         originalCode: trimmed,
         titleOverride: "Diagramme de cas d'utilisation UML",
-        subtitle: "PlantUML · rendu interactif",
+        subtitle: "UML 2.5 · Stick Man natif",
       });
     }
 
@@ -1902,10 +2487,14 @@
     createChartCard,
     createMathGraphCard,
     createMermaidCard,
+    createUseCaseCard,
     createPlantUmlCard,
     sanitizeMermaidCode,
+    parseUseCaseModel,
+    renderUseCaseSvg,
     transpileUseCaseToMermaid,
     buildDrawioXml,
+    buildUseCaseDrawioXml,
     createImageCard,
   };
 })();

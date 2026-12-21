@@ -274,7 +274,7 @@ assertTrue(
   "Erreur syntaxe Mermaid : repli propre + texte pédagogique préservé"
 );
 
-// 5. Transpilation automatique usecaseDiagram (cas réel GAB) -> Mermaid flowchart LR valide
+// 5. Rendu natif UML 2.5 avec vrais bonshommes Stick Man (usecaseDiagram GAB)
 mermaidCalls.length = 0;
 const ucContainer = new FakeElement("div");
 const ucMd = [
@@ -298,23 +298,23 @@ const ucMd = [
 ].join("\n");
 sandbox.SekouMarkdown.renderFormattedText(ucContainer, ucMd, true);
 await new Promise((r) => setTimeout(r, 20));
-const transpiled = mermaidCalls[0]?.code || "";
+const ucStage = ucContainer.findAll((el) => el.className === "mermaid-stage")[0];
+const ucSvg = ucStage?.innerHTML || "";
 assertTrue(
-  transpiled.startsWith("flowchart LR") &&
-    !transpiled.includes("usecaseDiagram") &&
-    !transpiled.includes("<<System>>") &&
-    transpiled.includes('subgraph pkg_1["Logiciel du GAB"]') &&
-    transpiled.includes('UC3(["S\'authentifier (Code PIN)"])') &&
-    transpiled.includes('UC1 -.->|"«include»"| UC3'),
-  "usecaseDiagram (GAB) transpilé automatiquement en Mermaid flowchart LR valide"
+  ucSvg.includes("<svg") &&
+    ucSvg.includes('class="uml-stickman"') &&
+    ucSvg.includes("<ellipse") &&
+    ucSvg.includes("Logiciel du GAB") &&
+    ucSvg.includes("«include»") &&
+    ucSvg.includes("«System»"),
+  "usecaseDiagram (GAB) rendu en SVG UML 2.5 natif avec vrais bonshommes Stick Man et ellipses"
 );
 assertTrue(
   ucContainer.textContent.includes("Diagramme de cas d'utilisation UML"),
-  "Titre UML détecté correctement pour un usecaseDiagram transpilé"
+  "Titre UML détecté correctement pour un diagramme de cas d'utilisation"
 );
 
-// 6. Bloc ```plantuml rendu nativement (cas d'utilisation hors-ligne + Draw.io XML)
-mermaidCalls.length = 0;
+// 6. Bloc ```plantuml (use case) rendu en SVG Stick Man natif + ancien flowchart '(Stick Man)' migré automatiquement
 const pumlContainer = new FakeElement("div");
 const pumlMd = [
   "```plantuml",
@@ -323,24 +323,52 @@ const pumlMd = [
   'rectangle "Plateforme Sekou" {',
   '  usecase "Poser une question" as U1',
   "}",
-  "E --> U1",
+  "E -- U1",
   "@enduml",
   "```",
 ].join("\n");
 sandbox.SekouMarkdown.renderFormattedText(pumlContainer, pumlMd, true);
 await new Promise((r) => setTimeout(r, 20));
+const pumlSvg = pumlContainer.findAll((el) => el.className === "mermaid-stage")[0]?.innerHTML || "";
 assertTrue(
-  mermaidCalls.length === 1 && mermaidCalls[0].code.includes('U1(["Poser une question"])'),
-  "Bloc ```plantuml (use case) rendu automatiquement sans erreur"
+  pumlSvg.includes('class="uml-stickman"') && pumlSvg.includes("Poser une question"),
+  "Bloc ```plantuml (use case) rendu nativement avec Stick Man UML 2.5"
 );
 
-// 7. Export Draw.io (.drawio / mxGraph XML)
-const drawioXml = sandbox.SekouVisuals.buildDrawioXml(transpiled, "GAB UML");
+// Ancien flowchart contenant "( Stick Man )\nClient" automatiquement promu en vrai Stick Man SVG
+const legacyUcContainer = new FakeElement("div");
+const legacyUcMd = [
+  "```mermaid",
+  "flowchart LR",
+  '  C["( Stick Man )\\nClient"]',
+  '  subgraph "Système GAB"',
+  '    UC1(["Retirer des espèces"])',
+  '    UC2(["S\'authentifier"])',
+  "  end",
+  '  SB["«actor»\\nSystème de la Banque"]',
+  "  C --> UC1",
+  '  UC1 -.->|"«include»"| UC2',
+  "  UC1 --> SB",
+  "```",
+].join("\n");
+sandbox.SekouMarkdown.renderFormattedText(legacyUcContainer, legacyUcMd, true);
+const legacySvg = legacyUcContainer.findAll((el) => el.className === "mermaid-stage")[0]?.innerHTML || "";
+assertTrue(
+  legacySvg.includes('class="uml-stickman"') &&
+    !legacySvg.includes("\\n") &&
+    !legacySvg.includes("( Stick Man )"),
+  "Ancien flowchart '( Stick Man )\\nClient' converti automatiquement en vrai bonhomme Stick Man sans \\n"
+);
+
+// 7. Export Draw.io (.drawio / mxGraph XML avec shape=umlActor)
+const ucModel = sandbox.SekouVisuals.parseUseCaseModel(ucMd.replace(/```mermaid|```/g, ""));
+const drawioXml = sandbox.SekouVisuals.buildUseCaseDrawioXml(ucModel, "GAB UML");
 assertTrue(
   drawioXml.includes("<mxfile") &&
+    drawioXml.includes("shape=umlActor") &&
     drawioXml.includes("Retirer de l&apos;argent") &&
     drawioXml.includes('edge="1"'),
-  "Export Draw.io (.drawio) génère un XML mxGraph valide avec nœuds et liens"
+  "Export Draw.io (.drawio) UML génère un XML mxGraph valide avec vrais acteurs shape=umlActor"
 );
 
 // 8. classDiagram : guillemets sur libellés de relation retirés (évite &quot;...&quot;)
