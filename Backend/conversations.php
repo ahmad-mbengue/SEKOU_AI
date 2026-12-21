@@ -61,6 +61,43 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     fail(400, 'Action non reconnue.');
 }
 
+// Galerie des images générées par l'utilisateur (strictement isolée par user_id)
+if (($_GET['action'] ?? '') === 'images') {
+    $stImg = db()->prepare("
+        SELECT m.id, m.conversation_id, c.title AS conversation_title, m.content,
+               CAST(m.created_at AS timestamp(0)) AS created_at
+        FROM messages m
+        JOIN conversations c ON c.id = m.conversation_id
+        WHERE c.user_id = ?
+          AND m.role = 'assistant'
+          AND position('[[SEKOU_RENDERED_IMAGE:' IN m.content) > 0
+        ORDER BY m.id DESC
+        LIMIT 30
+    ");
+    $stImg->execute([$uid]);
+    $images = [];
+    foreach ($stImg->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        if (preg_match_all('/\[\[SEKOU_RENDERED_IMAGE:([^|\]]+)\|([^|\]]*)\|([^\]]+)\]\]/', (string) $row['content'], $matches, PREG_SET_ORDER)) {
+            foreach ($matches as $m) {
+                $images[] = [
+                    'message_id'         => (int) $row['id'],
+                    'conversation_id'    => (string) $row['conversation_id'],
+                    'conversation_title' => (string) ($row['conversation_title'] ?: 'Discussion'),
+                    'mime'               => trim($m[1]),
+                    'title'              => trim($m[2]) ?: 'Image générée',
+                    'data'               => trim($m[3]),
+                    'created_at'         => (string) $row['created_at'],
+                ];
+                if (count($images) >= 30) {
+                    break 2;
+                }
+            }
+        }
+    }
+    echo json_encode(['images' => $images], JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
 // Seulement TES conversations, la plus récente en premier
 $st = db()->prepare("
     SELECT c.id AS conversation_id,

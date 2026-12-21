@@ -180,6 +180,7 @@ const DEFAULT_PREFS = {
   voice_name: "",
   send_shortcut: "enter",
   show_meta_badges: true,
+  sidebar_items: { images: true, library: true, tools: true },
 };
 
 let userPrefs = (() => {
@@ -212,6 +213,11 @@ function applyUserPreferences(prefs, syncAiSelect = false) {
       aiSel.value = userPrefs.default_ai_mode;
     }
   }
+  const sb = { images: true, library: true, tools: true, ...(userPrefs.sidebar_items || {}) };
+  document.querySelectorAll("[data-sidebar-key]").forEach((btn) => {
+    const key = btn.dataset.sidebarKey;
+    if (key && key in sb) btn.hidden = !sb[key];
+  });
 }
 applyUserPreferences(userPrefs, true);
 
@@ -318,6 +324,7 @@ customizeForm?.addEventListener("submit", async (e) => {
     voice_name: document.getElementById("pref-voice-name")?.value || "",
     send_shortcut: document.getElementById("pref-send-shortcut")?.value || "enter",
     show_meta_badges: Boolean(document.getElementById("pref-show-meta")?.checked),
+    sidebar_items: { images: true, library: true, tools: true, ...(userPrefs.sidebar_items || {}) },
   };
   applyUserPreferences(nextPrefs, true);
   if (saveBtn) saveBtn.disabled = true;
@@ -452,6 +459,182 @@ async function openProfileModal() {
     if (user) renderProfileModalData(user, {});
   }
 }
+
+// ===== Navigation barre latérale : Images, Outils ESP, Menu "Plus", Personnaliser la barre =====
+const navMoreBtn = document.getElementById("nav-more-btn");
+const moreMenu = document.getElementById("more-menu");
+const imagesModal = document.getElementById("images-modal");
+const toolsModal = document.getElementById("tools-modal");
+const sidebarPrefsModal = document.getElementById("sidebar-prefs-modal");
+
+function closeMoreMenu() {
+  if (!moreMenu || !navMoreBtn) return;
+  moreMenu.hidden = true;
+  navMoreBtn.setAttribute("aria-expanded", "false");
+  navMoreBtn.classList.remove("active");
+}
+
+function openMoreMenu() {
+  if (!moreMenu || !navMoreBtn) return;
+  closeProfileMenu();
+  closeContextMenu();
+  closeAttachMenu();
+  const rect = navMoreBtn.getBoundingClientRect();
+  moreMenu.hidden = false;
+  if (isDesktop()) {
+    moreMenu.style.left = `${Math.min(rect.right + 8, window.innerWidth - 260)}px`;
+    moreMenu.style.top = `${Math.min(rect.top, window.innerHeight - 240)}px`;
+  } else {
+    moreMenu.style.left = "14px";
+    moreMenu.style.top = `${Math.min(rect.bottom + 6, window.innerHeight - 240)}px`;
+  }
+  navMoreBtn.setAttribute("aria-expanded", "true");
+  navMoreBtn.classList.add("active");
+}
+
+navMoreBtn?.addEventListener("click", (e) => {
+  e.stopPropagation();
+  moreMenu?.hidden ? openMoreMenu() : closeMoreMenu();
+});
+
+document.addEventListener("click", (e) => {
+  if (moreMenu && !moreMenu.hidden && !moreMenu.contains(e.target) && e.target !== navMoreBtn) {
+    closeMoreMenu();
+  }
+});
+
+async function openImagesModal() {
+  if (!imagesModal) return;
+  closeMoreMenu();
+  closeSidebar();
+  imagesModal.hidden = false;
+  const grid = document.getElementById("images-gallery-grid");
+  if (!grid) return;
+  grid.innerHTML = '<p class="chat-list-empty">Chargement de tes images…</p>';
+  try {
+    const r = await api("/conversations.php?action=images");
+    const d = await r.json();
+    const imgs = d.images || [];
+    grid.textContent = "";
+    if (!imgs.length) {
+      const p = document.createElement("p");
+      p.className = "chat-list-empty";
+      p.textContent = "Aucune image générée pour l'instant. Clique sur « Créer une image maintenant » pour commencer !";
+      grid.appendChild(p);
+      return;
+    }
+    imgs.forEach((im) => {
+      const card = document.createElement("div");
+      card.className = "gallery-card";
+      const imgEl = document.createElement("img");
+      imgEl.src = `data:${im.mime};base64,${im.data}`;
+      imgEl.alt = im.title;
+      imgEl.loading = "lazy";
+      const foot = document.createElement("div");
+      foot.className = "gallery-card-foot";
+      const ttl = document.createElement("div");
+      ttl.className = "gallery-card-title";
+      ttl.textContent = im.title;
+      const acts = document.createElement("div");
+      acts.className = "gallery-card-acts";
+      const openBtn = document.createElement("button");
+      openBtn.type = "button";
+      openBtn.className = "btn-mini";
+      openBtn.textContent = "Ouvrir le chat";
+      openBtn.addEventListener("click", () => {
+        imagesModal.hidden = true;
+        openConversation(im.conversation_id);
+      });
+      const dlA = document.createElement("a");
+      dlA.className = "btn-mini";
+      dlA.href = imgEl.src;
+      dlA.download = `sekou_${im.message_id}.${im.mime.includes("png") ? "png" : "jpg"}`;
+      dlA.textContent = "Télécharger";
+      acts.append(openBtn, dlA);
+      foot.append(ttl, acts);
+      card.append(imgEl, foot);
+      grid.appendChild(card);
+    });
+  } catch {
+    grid.textContent = "Impossible de charger la galerie d'images.";
+  }
+}
+
+document.getElementById("nav-images-btn")?.addEventListener("click", openImagesModal);
+document.getElementById("close-images-btn")?.addEventListener("click", () => { if (imagesModal) imagesModal.hidden = true; });
+imagesModal?.addEventListener("click", (e) => { if (e.target === imagesModal) imagesModal.hidden = true; });
+document.getElementById("images-create-new-btn")?.addEventListener("click", () => {
+  if (imagesModal) imagesModal.hidden = true;
+  setImageMode(true);
+  text.focus();
+});
+
+document.getElementById("nav-tools-btn")?.addEventListener("click", () => {
+  closeMoreMenu();
+  closeSidebar();
+  if (toolsModal) toolsModal.hidden = false;
+});
+document.getElementById("close-tools-btn")?.addEventListener("click", () => { if (toolsModal) toolsModal.hidden = true; });
+toolsModal?.addEventListener("click", (e) => { if (e.target === toolsModal) toolsModal.hidden = true; });
+document.querySelectorAll("#tools-modal .tool-card").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const promptPrefix = btn.dataset.toolPrompt || "";
+    if (toolsModal) toolsModal.hidden = true;
+    text.value = promptPrefix;
+    adjustComposerHeight();
+    updateRightButton();
+    text.focus();
+  });
+});
+
+document.getElementById("more-flashcards")?.addEventListener("click", () => {
+  closeMoreMenu();
+  closeSidebar();
+  text.value = "Crée 8 cartes de révision (Question / Réponse + mini QCM) basées sur mes cours ESP concernant : ";
+  adjustComposerHeight();
+  updateRightButton();
+  text.focus();
+});
+document.getElementById("more-workspace")?.addEventListener("click", () => {
+  closeMoreMenu();
+  openDocsModal();
+  document.querySelector('#docs-modal-tabs .modal-tab[data-tab="workspace"]')?.click();
+});
+document.getElementById("more-monitoring")?.addEventListener("click", () => {
+  closeMoreMenu();
+  openDocsModal();
+  document.querySelector('#docs-modal-tabs .modal-tab[data-tab="monitoring"]')?.click();
+});
+document.getElementById("more-customize-sidebar")?.addEventListener("click", () => {
+  closeMoreMenu();
+  const sb = { images: true, library: true, tools: true, ...(userPrefs.sidebar_items || {}) };
+  const cImg = document.getElementById("sb-toggle-images");
+  const cLib = document.getElementById("sb-toggle-library");
+  const cTls = document.getElementById("sb-toggle-tools");
+  if (cImg) cImg.checked = Boolean(sb.images);
+  if (cLib) cLib.checked = Boolean(sb.library);
+  if (cTls) cTls.checked = Boolean(sb.tools);
+  if (sidebarPrefsModal) sidebarPrefsModal.hidden = false;
+});
+document.getElementById("close-sidebar-prefs-btn")?.addEventListener("click", () => { if (sidebarPrefsModal) sidebarPrefsModal.hidden = true; });
+sidebarPrefsModal?.addEventListener("click", (e) => { if (e.target === sidebarPrefsModal) sidebarPrefsModal.hidden = true; });
+document.getElementById("sidebar-prefs-form")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const nextPrefs = {
+    ...userPrefs,
+    sidebar_items: {
+      images: Boolean(document.getElementById("sb-toggle-images")?.checked),
+      library: Boolean(document.getElementById("sb-toggle-library")?.checked),
+      tools: Boolean(document.getElementById("sb-toggle-tools")?.checked),
+    },
+  };
+  applyUserPreferences(nextPrefs, false);
+  try {
+    await postJson("/auth.php?action=save_preferences", { preferences: nextPrefs });
+  } catch {}
+  if (sidebarPrefsModal) sidebarPrefsModal.hidden = true;
+  showToast("Barre latérale mise à jour !");
+});
 
 function closeProfileModal() {
   if (profileModal) profileModal.hidden = true;
@@ -1285,24 +1468,17 @@ async function refreshList() {
 
     list = list.filter(c => !archivedSet.has(c.conversation_id));
 
-    list.sort((a, b) => {
-      const aPin = pinnedSet.has(a.conversation_id) ? 1 : 0;
-      const bPin = pinnedSet.has(b.conversation_id) ? 1 : 0;
-      return bPin - aPin;
-    });
+    const pinnedSection = document.getElementById("pinned-section");
+    const pinnedListEl = document.getElementById("pinned-list");
+    if (pinnedListEl) pinnedListEl.textContent = "";
 
-    if (!list.length) {
-      const p = document.createElement("p");
-      p.className = "chat-list-empty";
-      p.textContent = "Aucune discussion pour l'instant.";
-      chatList.appendChild(p);
-      return;
-    }
+    const pinnedConvs = list.filter((c) => pinnedSet.has(c.conversation_id));
+    const regularConvs = list.filter((c) => !pinnedSet.has(c.conversation_id));
 
-    list.forEach((c) => {
-      const isPinned = pinnedSet.has(c.conversation_id);
+    if (pinnedSection) pinnedSection.hidden = pinnedConvs.length === 0;
+
+    const buildChatRow = (c, isPinned) => {
       const isCurrent = c.conversation_id === conversationId;
-
       const wrapper = document.createElement("div");
       wrapper.className = "chat-item-wrapper" + (isCurrent ? " current" : "");
       wrapper.dataset.id = c.conversation_id;
@@ -1318,11 +1494,10 @@ async function refreshList() {
       actions.className = "chat-item-actions";
 
       if (isPinned) {
-        const pinSpan = document.createElement("span");
-        pinSpan.className = "chat-action-btn chat-pin-indicator";
-        pinSpan.title = "Chat épinglé";
-        pinSpan.innerHTML = '<svg viewBox="0 0 24 24"><line x1="12" y1="17" x2="12" y2="22"/><path d="M5 17h14v-2l-3-3V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v7l-3 3v2z"/></svg>';
-        actions.appendChild(pinSpan);
+        const pinDot = document.createElement("span");
+        pinDot.className = "pinned-dot";
+        pinDot.title = "Chat épinglé";
+        actions.appendChild(pinDot);
       }
 
       const moreBtn = document.createElement("button");
@@ -1339,8 +1514,19 @@ async function refreshList() {
 
       wrapper.appendChild(b);
       wrapper.appendChild(actions);
-      chatList.appendChild(wrapper);
-    });
+      return wrapper;
+    };
+
+    if (!list.length) {
+      const p = document.createElement("p");
+      p.className = "chat-list-empty";
+      p.textContent = "Aucune discussion pour l'instant.";
+      chatList.appendChild(p);
+      return;
+    }
+
+    pinnedConvs.forEach((c) => pinnedListEl?.appendChild(buildChatRow(c, true)));
+    regularConvs.forEach((c) => chatList.appendChild(buildChatRow(c, false)));
   } catch {
     chatList.textContent = "Liste indisponible (backend éteint ?).";
   }
@@ -1396,6 +1582,8 @@ async function init() {
   if (user.preferences) {
     applyUserPreferences(user.preferences, true);
   }
+  const moreMonBtn = document.getElementById("more-monitoring");
+  if (moreMonBtn) moreMonBtn.hidden = !Boolean(user.can_view_monitoring);
   const roleLabel = roleDisplayLabel(user);
   const deptLabel = `${user.department || "Génie Informatique"} · ${user.level || "2A"}`;
   if (userRoleEl) userRoleEl.textContent = `${roleLabel} · ${deptLabel}`;

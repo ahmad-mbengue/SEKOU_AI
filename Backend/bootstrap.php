@@ -149,6 +149,13 @@ function sekou_sanitize_user_preferences(mixed $raw): array {
 
     $showMeta = array_key_exists('show_meta_badges', $in) ? (bool) $in['show_meta_badges'] : true;
 
+    $rawSb = is_array($in['sidebar_items'] ?? null) ? $in['sidebar_items'] : [];
+    $sidebarItems = [
+        'images'  => array_key_exists('images', $rawSb) ? (bool) $rawSb['images'] : true,
+        'library' => array_key_exists('library', $rawSb) ? (bool) $rawSb['library'] : true,
+        'tools'   => array_key_exists('tools', $rawSb) ? (bool) $rawSb['tools'] : true,
+    ];
+
     return [
         'theme'               => $theme,
         'font_size'           => $fontSize,
@@ -161,6 +168,7 @@ function sekou_sanitize_user_preferences(mixed $raw): array {
         'voice_name'          => $voiceName,
         'send_shortcut'       => $shortcut,
         'show_meta_badges'    => $showMeta,
+        'sidebar_items'       => $sidebarItems,
     ];
 }
 

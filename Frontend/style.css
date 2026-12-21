@@ -1118,3 +1118,117 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
   gap: 8px;
   padding-top: 18px;
 }
+
+
+/* Navigation barre latérale moderne (Images, Bibliothèque, Outils ESP, Plus, Épinglés) */
+.sidebar-nav-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 10px;
+}
+.sidebar-nav-group .side-nav-btn {
+  margin-top: 0;
+  padding: 9px 12px;
+  border-radius: 10px;
+  font-size: 0.92rem;
+}
+.sidebar-nav-group .side-nav-btn svg {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  opacity: 0.85;
+}
+.sidebar-nav-group .side-nav-btn.active {
+  background: var(--surface-hover);
+}
+.more-popover {
+  position: fixed;
+  width: 245px;
+  z-index: 60;
+}
+.pinned-section {
+  margin-bottom: 8px;
+}
+.pinned-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.pinned-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #2563eb;
+  display: inline-block;
+  margin-right: 4px;
+}
+.images-gallery-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 12px;
+}
+.gallery-card {
+  border: 1px solid var(--line, #262833);
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+}
+.gallery-card img {
+  width: 100%;
+  height: 150px;
+  object-fit: cover;
+  display: block;
+}
+.gallery-card-foot {
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.gallery-card-title {
+  font-size: 12.5px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gallery-card-acts {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.gallery-card-acts a {
+  text-decoration: none;
+  color: inherit;
+}
+.tools-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 10px;
+}
+.tool-card {
+  text-align: left;
+  border: 1px solid var(--line, #262833);
+  border-radius: 12px;
+  padding: 12px 14px;
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  transition: background .15s ease, border-color .15s ease;
+}
+.tool-card:hover {
+  background: var(--surface-hover);
+  border-color: var(--accent, #3248c4);
+}
+.tool-card strong {
+  font-size: 13.5px;
+}
+.tool-card span {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.4;
+}

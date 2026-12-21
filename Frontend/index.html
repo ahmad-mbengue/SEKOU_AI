@@ -30,15 +30,58 @@
     </div>
     </div>
 
-    <button type="button" id="new-chat" class="new-chat">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16v4zM13.5 6.5l4 4"/></svg>
-    Nouvelle discussion
-    </button>
+    <div class="sidebar-nav-group">
+        <button type="button" id="new-chat" class="side-nav-btn side-nav-primary">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+            <span>Nouveau chat</span>
+        </button>
 
-    <button type="button" id="open-docs-btn" class="side-nav-btn">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
-    <span>Base ESP · Génie Info</span>
-    </button>
+        <button type="button" id="nav-images-btn" class="side-nav-btn" data-sidebar-key="images">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+            <span>Images</span>
+        </button>
+
+        <button type="button" id="open-docs-btn" class="side-nav-btn" data-sidebar-key="library">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+            <span>Bibliothèque</span>
+        </button>
+
+        <button type="button" id="nav-tools-btn" class="side-nav-btn" data-sidebar-key="tools">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
+            <span>Outils ESP</span>
+        </button>
+
+        <button type="button" id="nav-more-btn" class="side-nav-btn" aria-haspopup="true" aria-expanded="false" aria-controls="more-menu">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+            <span>Plus</span>
+        </button>
+    </div>
+
+    <!-- Menu flottant "Plus" -->
+    <div id="more-menu" class="chatgpt-popover more-popover" hidden>
+        <button type="button" class="popover-row" id="more-flashcards">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>
+            <span>Cartes de révision</span>
+        </button>
+        <button type="button" class="popover-row" id="more-workspace">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 10v6M2 10l10-5 10 5-10 5z"/><path d="M6 12v5c3 3 9 3 12 0v-5"/></svg>
+            <span>Parcours & Analyses</span>
+        </button>
+        <button type="button" class="popover-row" id="more-monitoring" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+            <span>Monitoring IA</span>
+        </button>
+        <div class="popover-sep"></div>
+        <button type="button" class="popover-row" id="more-customize-sidebar">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+            <span>Personnaliser la barre latérale</span>
+        </button>
+    </div>
+
+    <div id="pinned-section" class="pinned-section" hidden>
+        <h2 class="side-title">Épinglés</h2>
+        <nav id="pinned-list" class="pinned-list" aria-label="Discussions épinglées"></nav>
+    </div>
 
     <h2 class="side-title">Discussions</h2>
     <nav id="chat-list" class="chat-list" aria-label="Discussions récentes"></nav>
@@ -140,6 +183,94 @@
 
 <!-- Notification toast -->
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+<!-- Modale Galerie d'Images générées -->
+<div id="images-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="images-modal-title" hidden>
+    <div class="modal-card">
+        <div class="modal-head">
+            <div>
+                <h2 id="images-modal-title" class="modal-title">Images</h2>
+                <p class="modal-subtitle">Retrouve tes créations visuelles générées avec Sekou ou crée-en une nouvelle.</p>
+            </div>
+            <button type="button" id="close-images-btn" class="icon-btn" aria-label="Fermer">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            </button>
+        </div>
+        <div class="modal-body">
+            <div class="profile-actions-row" style="margin-top:0;margin-bottom:14px;">
+                <button type="button" id="images-create-new-btn" class="btn-primary-mini">Créer une image maintenant</button>
+            </div>
+            <div id="images-gallery-grid" class="images-gallery-grid"></div>
+        </div>
+    </div>
+</div>
+
+<!-- Modale Outils ESP -->
+<div id="tools-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="tools-modal-title" hidden>
+    <div class="modal-card profile-modal-card">
+        <div class="modal-head">
+            <div>
+                <h2 id="tools-modal-title" class="modal-title">Outils ESP</h2>
+                <p class="modal-subtitle">Raccourcis directs vers les outils intégrés de Sekou.</p>
+            </div>
+            <button type="button" id="close-tools-btn" class="icon-btn" aria-label="Fermer">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            </button>
+        </div>
+        <div class="modal-body">
+            <div class="tools-grid">
+                <button type="button" class="tool-card" data-tool-prompt="Génère un diagramme UML de classes clair et complet pour : ">
+                    <strong>Diagramme UML & Architecture</strong>
+                    <span>Classes, séquence, états, MCD/MLD ou organigramme Mermaid interactif.</span>
+                </button>
+                <button type="button" class="tool-card" data-tool-prompt="Trace la courbe mathématique de la fonction f(x) = ">
+                    <strong>Courbes & Fonctions Maths</strong>
+                    <span>Tracé interactif de fonctions f(x) avec repère et formules KaTeX.</span>
+                </button>
+                <button type="button" class="tool-card" data-tool-prompt="Convertis et exporte le contenu suivant en fichier PDF / Word / Excel téléchargeable : ">
+                    <strong>Convertisseur PDF · Word · Excel</strong>
+                    <span>Transforme tes notes, tableaux ou images jointes en vrais fichiers téléchargeables.</span>
+                </button>
+                <button type="button" class="tool-card" data-tool-prompt="Crée 8 cartes de révision (Question / Réponse + mini QCM) basées sur mes cours ESP concernant : ">
+                    <strong>Cartes de révision & QCM ESP</strong>
+                    <span>Révise efficacement tes DS et examens à partir de la base documentaire ESP.</span>
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Modale Personnaliser la barre latérale -->
+<div id="sidebar-prefs-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="sidebar-prefs-title" hidden>
+    <div class="modal-card" style="max-width:440px;">
+        <div class="modal-head">
+            <div>
+                <h2 id="sidebar-prefs-title" class="modal-title">Personnaliser la barre latérale</h2>
+                <p class="modal-subtitle">Choisis les raccourcis affichés en haut de ta barre latérale.</p>
+            </div>
+            <button type="button" id="close-sidebar-prefs-btn" class="icon-btn" aria-label="Fermer">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            </button>
+        </div>
+        <form id="sidebar-prefs-form" class="modal-body">
+            <label class="docs-field pref-checkbox-field" style="padding-top:4px;">
+                <input type="checkbox" id="sb-toggle-images" checked>
+                <span>Images (galerie & création)</span>
+            </label>
+            <label class="docs-field pref-checkbox-field" style="padding-top:10px;">
+                <input type="checkbox" id="sb-toggle-library" checked>
+                <span>Bibliothèque documentaire ESP</span>
+            </label>
+            <label class="docs-field pref-checkbox-field" style="padding-top:10px;">
+                <input type="checkbox" id="sb-toggle-tools" checked>
+                <span>Outils ESP (UML, Courbes, Exports, Révisions)</span>
+            </label>
+            <div class="profile-actions-row" style="margin-top:16px;">
+                <button type="submit" class="btn-primary-mini">Enregistrer</button>
+            </div>
+        </form>
+    </div>
+</div>
 
 <!-- Modale Personnalisation (Apparence, Pédagogie Sekou, Voix, Ergonomie) -->
 <div id="customize-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="customize-modal-title" hidden>
