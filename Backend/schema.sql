@@ -1,11 +1,14 @@
 CREATE TABLE IF NOT EXISTS users (
     id            BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     name          VARCHAR(100) NOT NULL,
+    first_name    VARCHAR(80) NOT NULL DEFAULT '',
+    last_name     VARCHAR(80) NOT NULL DEFAULT '',
     email         VARCHAR(255) NOT NULL UNIQUE,
     password_hash VARCHAR(255) NOT NULL,
     role          VARCHAR(20) NOT NULL DEFAULT 'student',
     department    VARCHAR(80) NOT NULL DEFAULT 'Genie Informatique',
     level         VARCHAR(20) NOT NULL DEFAULT '2A',
+    academic_year VARCHAR(16) NOT NULL DEFAULT '',
     email_verified_at TIMESTAMPTZ,
     created_at    TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
@@ -53,6 +56,18 @@ BEGIN
     IF NOT EXISTS (SELECT 1 FROM information_schema.columns
                 WHERE table_schema = current_schema() AND table_name = 'users' AND column_name = 'preferences_json') THEN
         ALTER TABLE users ADD COLUMN preferences_json JSONB NOT NULL DEFAULT '{}'::jsonb;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+                WHERE table_schema = current_schema() AND table_name = 'users' AND column_name = 'first_name') THEN
+        ALTER TABLE users ADD COLUMN first_name VARCHAR(80) NOT NULL DEFAULT '';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+                WHERE table_schema = current_schema() AND table_name = 'users' AND column_name = 'last_name') THEN
+        ALTER TABLE users ADD COLUMN last_name VARCHAR(80) NOT NULL DEFAULT '';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+                WHERE table_schema = current_schema() AND table_name = 'users' AND column_name = 'academic_year') THEN
+        ALTER TABLE users ADD COLUMN academic_year VARCHAR(16) NOT NULL DEFAULT '';
     END IF;
 END $$;
 

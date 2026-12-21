@@ -415,6 +415,7 @@ function renderProfileModalData(u, activity = null) {
   const roleVal = document.getElementById("profile-role-val");
   const deptVal = document.getElementById("profile-dept-val");
   const levelVal = document.getElementById("profile-level-val");
+  const yearVal = document.getElementById("profile-year-val");
   const trackVal = document.getElementById("profile-track-val");
   const createdVal = document.getElementById("profile-created-val");
   const actPills = document.getElementById("profile-activity-pills");
@@ -436,6 +437,7 @@ function renderProfileModalData(u, activity = null) {
   if (roleVal) roleVal.textContent = roleLabel;
   if (deptVal) deptVal.textContent = `ESP Dakar · ${u.department || "Genie Informatique"}`;
   if (levelVal) levelVal.textContent = u.level || "2A";
+  if (yearVal) yearVal.textContent = u.academic_year || "Non définie";
   if (trackVal) {
     trackVal.textContent = u.track_code
       ? `${u.track_code}${u.track_name ? " — " + u.track_name : ""}`

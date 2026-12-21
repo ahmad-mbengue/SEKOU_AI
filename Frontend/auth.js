@@ -9,15 +9,99 @@ let pendingEmail = ""; // adresse en cours de vérification ou de réinitialisat
 
 const TITLES = {
 choice: ["Bienvenue", "Que veux-tu faire ?"],
-register: ["Créer un compte", "Choisis un email et un mot de passe."],
+register: ["Créer un compte", "Renseigne ton profil ESP pour recevoir ton code de vérification par e-mail."],
 verify: ["Vérifie ton email", ""],
-login: ["Connexion", ""],
+login: ["Connexion", "Connecte-toi avec ton e-mail vérifié."],
 forgot: ["Mot de passe oublié", "On t'envoie un code par email pour prouver que le compte est à toi."],
 reset: ["Nouveau mot de passe", ""],
 };
 
-function showError(msg) { errorBox.textContent = msg || ""; }
-function showInfo(msg) { infoBox.textContent = msg || ""; }
+let registerOptionsCache = null;
+
+function showError(msg) {
+  errorBox.textContent = msg || "";
+}
+function showInfo(msg, isSuccess = false) {
+  infoBox.textContent = msg || "";
+  infoBox.classList.toggle("success", Boolean(msg && isSuccess));
+}
+
+function populateTracksForDepartment(deptName) {
+  const trackSel = document.getElementById("register-track");
+  if (!trackSel) return;
+  const tracks = (registerOptionsCache?.tracks || []).filter(
+    (t) => !deptName || t.department_name === deptName
+  );
+  trackSel.textContent = "";
+  const def = document.createElement("option");
+  def.value = "";
+  def.textContent = "À choisir plus tard";
+  trackSel.appendChild(def);
+  tracks.forEach((t) => {
+    const opt = document.createElement("option");
+    opt.value = String(t.id);
+    opt.textContent = `${t.code} — ${t.name}`;
+    trackSel.appendChild(opt);
+  });
+}
+
+async function loadRegisterOptions() {
+  if (location.protocol === "file:") return;
+  try {
+    const res = await fetch(`${API_URL}/auth.php?action=register_options`, { credentials: "include" });
+    if (!res.ok) return;
+    const data = await res.json();
+    registerOptionsCache = data;
+
+    const deptSel = document.getElementById("register-department");
+    if (deptSel && Array.isArray(data.departments) && data.departments.length) {
+      deptSel.textContent = "";
+      data.departments.forEach((d) => {
+        const opt = document.createElement("option");
+        opt.value = d.name;
+        opt.textContent = d.name === "Genie Informatique" ? "Génie Informatique" : d.name;
+        deptSel.appendChild(opt);
+      });
+    }
+
+    const lvlSel = document.getElementById("register-level");
+    if (lvlSel && Array.isArray(data.levels) && data.levels.length) {
+      lvlSel.textContent = "";
+      const ph = document.createElement("option");
+      ph.value = "";
+      ph.disabled = true;
+      ph.selected = true;
+      ph.textContent = "Choisir…";
+      lvlSel.appendChild(ph);
+      data.levels.forEach((l) => {
+        const opt = document.createElement("option");
+        opt.value = l.code;
+        opt.textContent = `${l.code} — ${l.label}`;
+        lvlSel.appendChild(opt);
+      });
+    }
+
+    const yrSel = document.getElementById("register-year");
+    if (yrSel && Array.isArray(data.academic_years) && data.academic_years.length) {
+      yrSel.textContent = "";
+      data.academic_years.forEach((y) => {
+        const opt = document.createElement("option");
+        opt.value = y;
+        opt.textContent = y;
+        if (y === data.default_year) opt.selected = true;
+        yrSel.appendChild(opt);
+      });
+    }
+
+    populateTracksForDepartment(deptSel?.value || "Genie Informatique");
+  } catch {
+    // Garde les options par défaut présentes dans le HTML
+  }
+}
+
+document.getElementById("register-department")?.addEventListener("change", (e) => {
+  populateTracksForDepartment(e.target.value);
+});
 
 // Affiche un écran et cache les autres
 function show(name) {
@@ -112,27 +196,51 @@ const registerForm = document.getElementById("register-form");
 registerForm.addEventListener("submit", (e) => {
 e.preventDefault();
 run(registerForm.querySelector("button[type=submit]"), async () => {
+    const firstName = val("register-first-name").trim();
+    const lastName = val("register-last-name").trim();
+    const department = val("register-department").trim();
+    const level = val("register-level").trim();
+    const academicYear = val("register-year").trim();
+    const trackVal = val("register-track").trim();
+    if (firstName.length < 2 || lastName.length < 2) {
+      throw new Error("Renseigne ton nom et ton prénom (2 caractères minimum).");
+    }
+    if (!department || !level || !academicYear) {
+      throw new Error("Sélectionne ton département, ta classe et ton année universitaire.");
+    }
     if (val("register-password") !== val("register-confirm")) {
-    throw new Error("Les deux mots de passe ne sont pas identiques.");
+      throw new Error("Les deux mots de passe ne sont pas identiques.");
     }
     await post("register", {
-    email: val("register-email"),
-    password: val("register-password"),
-    confirm: val("register-confirm"),
+      first_name: firstName,
+      last_name: lastName,
+      department,
+      level,
+      academic_year: academicYear,
+      track_id: trackVal ? Number(trackVal) : null,
+      email: val("register-email"),
+      password: val("register-password"),
+      confirm: val("register-confirm"),
     });
     pendingEmail = val("register-email").trim().toLowerCase();
+    document.getElementById("verify-code").value = "";
     show("verify");
     cooldown(document.getElementById("resend-verify"));
 });
 });
 
-//Vérification de l'email
+//Vérification de l'email -> puis accès à la connexion
 const verifyForm = document.getElementById("verify-form");
 verifyForm.addEventListener("submit", (e) => {
 e.preventDefault();
 run(verifyForm.querySelector("button[type=submit]"), async () => {
-    await post("verify", { email: pendingEmail, code: val("verify-code") });
-    location.href = "index.html";
+    const res = await post("verify", { email: pendingEmail, code: val("verify-code") });
+    const verifiedEmail = (res && res.email) || pendingEmail;
+    document.getElementById("login-email").value = verifiedEmail;
+    document.getElementById("login-password").value = "";
+    show("login");
+    showInfo(res?.message || "Compte vérifié avec succès ! Tu peux maintenant te connecter.", true);
+    document.getElementById("login-password").focus();
 });
 });
 
@@ -214,6 +322,7 @@ run(resetForm.querySelector("button[type=submit]"), async () => {
 
 // ===== Démarrage =====
 show("choice");
+loadRegisterOptions();
 
 if (location.protocol === "file:") {
     showError("Page ouverte en mode fichier (file://). Lance Live Server (http://localhost:5500) pour éviter le blocage CORS.");

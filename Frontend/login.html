@@ -3,7 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0e1840" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f5f6fb" media="(prefers-color-scheme: light)">
+<link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="logo-mark.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="logo-mark.svg">
 <title>Sekou · Connexion</title>
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="auth.css">
@@ -20,20 +24,61 @@
     <button type="button" class="btn secondary" data-go="login">Se connecter</button>
 </section>
 
-<!-- 2. Inscription : email + mot de passe saisi deux fois -->
+<!-- 2. Inscription : profil académique ESP complet + email + mot de passe -->
 <section id="view-register" class="view" hidden>
     <form id="register-form">
-    <label>Email
-        <input type="email" id="register-email" autocomplete="email" required>
+    <div class="form-row-2">
+        <label>Nom
+            <input type="text" id="register-last-name" autocomplete="family-name" minlength="2" maxlength="80" placeholder="Ex : Mbengue" required>
+        </label>
+        <label>Prénom
+            <input type="text" id="register-first-name" autocomplete="given-name" minlength="2" maxlength="80" placeholder="Ex : Ahmad" required>
+        </label>
+    </div>
+
+    <label>Département (ESP Dakar)
+        <select id="register-department" required>
+            <option value="Genie Informatique">Génie Informatique</option>
+        </select>
+    </label>
+
+    <div class="form-row-2">
+        <label>Classe
+            <select id="register-level" required>
+                <option value="" disabled selected>Choisir…</option>
+                <option value="DUT1">DUT1 — DUT 1ère année</option>
+                <option value="DUT2">DUT2 — DUT 2ème année</option>
+                <option value="L1">L1 — Licence 1</option>
+                <option value="L2">L2 — Licence 2</option>
+                <option value="L3">L3 — Licence 3</option>
+            </select>
+        </label>
+        <label>Année universitaire
+            <select id="register-year" required>
+                <option value="2026-2027">2026-2027</option>
+                <option value="2025-2026">2025-2026</option>
+                <option value="2024-2025">2024-2025</option>
+            </select>
+        </label>
+    </div>
+
+    <label>Parcours <span class="field-opt">(optionnel · DUT / Licence)</span>
+        <select id="register-track">
+            <option value="">À choisir plus tard</option>
+        </select>
+    </label>
+
+    <label>Adresse e-mail
+        <input type="email" id="register-email" autocomplete="email" placeholder="prenom.nom@esp.sn" required>
     </label>
     <label>Mot de passe (8 caractères minimum)
         <input type="password" id="register-password" autocomplete="new-password" minlength="8" maxlength="72" required>
     </label>
     <label>Confirmer le mot de passe
         <input type="password" id="register-confirm" autocomplete="new-password" minlength="8" maxlength="72" required>
-        </label>
+    </label>
     <label class="check"><input type="checkbox" class="toggle-pw"> Afficher les mots de passe</label>
-    <button type="submit" class="btn primary">Continuer</button>
+    <button type="submit" class="btn primary">Recevoir le code de vérification</button>
     </form>
     <button type="button" class="linkbtn" data-go="choice">← Retour</button>
 </section>
@@ -41,11 +86,11 @@
 <!-- 3. Vérification de l'email par code -->
 <section id="view-verify" class="view" hidden>
     <form id="verify-form">
-    <label>Code reçu par email
+    <label>Code reçu par email (6 chiffres)
         <input type="text" id="verify-code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6"
             autocomplete="one-time-code" placeholder="123456" required>
     </label>
-    <button type="submit" class="btn primary">Valider</button>
+    <button type="submit" class="btn primary">Vérifier mon compte</button>
     </form>
     <button type="button" class="linkbtn" id="resend-verify">Renvoyer le code</button>
     <button type="button" class="linkbtn" data-go="choice">← Retour</button>

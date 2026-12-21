@@ -2,29 +2,49 @@
 body.auth {
   min-height: 100vh; min-height: 100dvh;
   display: flex; align-items: center; justify-content: center;
-  padding: 16px;
+  padding: calc(16px + env(safe-area-inset-top)) 16px calc(20px + env(safe-area-inset-bottom));
+  overflow-y: auto;
 }
 
 .card {
-  width: 100%; max-width: 420px;
-  padding: 28px 24px;
+  width: 100%; max-width: 470px;
+  padding: 26px 24px;
   background: var(--panel); border: 1px solid var(--line); border-radius: 24px;
+  margin: auto 0;
 }
-.auth-logo { display: block; width: min(72%, 250px); height: auto; margin: 0 auto 14px; }
+.auth-logo { display: block; width: min(68%, 230px); height: auto; margin: 0 auto 14px; }
 .card h1 { margin: 0 0 4px; font-size: 1.4rem; font-weight: 600; text-align: center; }
 .lead { min-height: 1.3em; margin: 0 0 18px; color: var(--muted); font-size: .92rem; text-align: center; }
 
 .view { display: flex; flex-direction: column; gap: 12px; }
-.card form { display: flex; flex-direction: column; gap: 14px; }
+.card form { display: flex; flex-direction: column; gap: 13px; }
+.form-row-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.field-opt {
+  font-size: .78rem;
+  color: var(--muted);
+  font-weight: 400;
+}
 
 .card label { display: flex; flex-direction: column; gap: 6px; font-size: .9rem; }
-.card input[type="email"], .card input[type="password"], .card input[type="text"] {
-  width: 100%; padding: 13px 14px;
+.card input[type="email"],
+.card input[type="password"],
+.card input[type="text"],
+.card select {
+  width: 100%; padding: 12px 14px;
   border: 1px solid var(--line); border-radius: 14px;
   background: var(--surface); color: var(--text); font: inherit; font-size: 16px;
 }
 .card input::placeholder { color: var(--muted); }
-.card input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(50, 72, 196, .35); }
+.card input:focus,
+.card select:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(50, 72, 196, .35);
+}
 
 .card label.check { flex-direction: row; align-items: center; gap: 8px; color: var(--muted); font-size: .85rem; }
 .card input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--accent); }
@@ -48,3 +68,18 @@ body.auth {
 
 #error { min-height: 1.4em; margin: 14px 0 0; color: var(--danger); font-size: .9rem; }
 #info  { margin: 4px 0 0; color: var(--muted); font-size: .9rem; }
+#info.success { color: #10b981; font-weight: 500; }
+
+@media (max-width: 520px) {
+  body.auth {
+    align-items: flex-start;
+    padding: calc(12px + env(safe-area-inset-top)) 12px calc(18px + env(safe-area-inset-bottom));
+  }
+  .card {
+    padding: 20px 16px;
+    border-radius: 20px;
+  }
+  .form-row-2 {
+    grid-template-columns: 1fr;
+  }
+}

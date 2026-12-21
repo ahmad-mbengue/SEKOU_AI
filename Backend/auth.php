@@ -62,12 +62,95 @@ function check_new_password(string $password, string $confirm): void {
 
 function find_user(string $email) {
     $st = db()->prepare(
-        'SELECT id, name, email, password_hash, role, department, level, track_id,
-                is_active, disabled_at, disabled_reason, session_version, email_verified_at
+        'SELECT id, name, first_name, last_name, email, password_hash, role, department, level,
+                academic_year, track_id, is_active, disabled_at, disabled_reason, session_version,
+                email_verified_at
          FROM users WHERE email = ?'
     );
     $st->execute([$email]);
     return $st->fetch(PDO::FETCH_ASSOC);
+}
+
+function clean_person_name($value, string $fieldLabel): string {
+    $v = trim(preg_replace('/\s+/u', ' ', (string) ($value ?? '')) ?? '');
+    if (mb_strlen($v) < 2 || mb_strlen($v) > 80) {
+        fail(400, "Le champ {$fieldLabel} doit contenir entre 2 et 80 caractères.");
+    }
+    if (!preg_match('/^[\p{L}\'\-\s]+$/u', $v)) {
+        fail(400, "Le champ {$fieldLabel} contient des caractères non autorisés.");
+    }
+    return $v;
+}
+
+function check_academic_year($value): string {
+    $y = trim((string) ($value ?? ''));
+    if (!preg_match('/^(20[2-4][0-9])-(20[2-4][0-9])$/', $y, $m)) {
+        fail(400, "Année universitaire invalide (format attendu : AAAA-AAAA, ex. 2025-2026).");
+    }
+    if ((int) $m[2] !== (int) $m[1] + 1) {
+        fail(400, "Année universitaire incohérente (ex. 2025-2026 ou 2026-2027).");
+    }
+    return $y;
+}
+
+function sekou_register_options(PDO $pdo): array {
+    $depts = [];
+    $levels = [];
+    $tracks = [];
+    $years = [];
+
+    try {
+        $depts = $pdo->query("SELECT id, code, name FROM academic_departments WHERE is_active = TRUE AND name <> 'ESP' ORDER BY id ASC")->fetchAll(PDO::FETCH_ASSOC);
+        $levels = $pdo->query("SELECT id, code, label, cycle FROM academic_levels WHERE is_active = TRUE ORDER BY sort_order ASC, id ASC")->fetchAll(PDO::FETCH_ASSOC);
+        $tracks = $pdo->query("SELECT t.id, t.code, t.name, d.name AS department_name FROM academic_tracks t JOIN academic_departments d ON d.id = t.department_id WHERE t.is_active = TRUE ORDER BY t.id ASC")->fetchAll(PDO::FETCH_ASSOC);
+        $years = $pdo->query("SELECT label, is_current FROM academic_years ORDER BY is_current DESC, label DESC")->fetchAll(PDO::FETCH_ASSOC);
+    } catch (Throwable $e) {
+        error_log('register_options fallback: ' . $e->getMessage());
+    }
+
+    if (empty($depts)) {
+        $depts = [['id' => 1, 'code' => 'DGI', 'name' => 'Genie Informatique']];
+    }
+    if (empty($levels)) {
+        $levels = [
+            ['id' => 1, 'code' => 'DUT1', 'label' => 'DUT 1ère année', 'cycle' => 'DUT'],
+            ['id' => 2, 'code' => 'DUT2', 'label' => 'DUT 2ème année', 'cycle' => 'DUT'],
+            ['id' => 3, 'code' => 'L1',   'label' => 'Licence 1',      'cycle' => 'Licence'],
+            ['id' => 4, 'code' => 'L2',   'label' => 'Licence 2',      'cycle' => 'Licence'],
+            ['id' => 5, 'code' => 'L3',   'label' => 'Licence 3',      'cycle' => 'Licence'],
+        ];
+    }
+
+    $curYear = (int) date('Y');
+    $curMonth = (int) date('n');
+    $startYear = $curMonth >= 9 ? $curYear : ($curYear - 1);
+    $defaultYear = "{$startYear}-" . ($startYear + 1);
+
+    $yearLabels = [];
+    foreach ($years as $yr) {
+        $lbl = trim((string) ($yr['label'] ?? ''));
+        if ($lbl !== '' && !in_array($lbl, $yearLabels, true)) {
+            $yearLabels[] = $lbl;
+            if (!empty($yr['is_current'])) {
+                $defaultYear = $lbl;
+            }
+        }
+    }
+    foreach ([$startYear + 1, $startYear, $startYear - 1, $startYear - 2] as $sy) {
+        $lbl = "{$sy}-" . ($sy + 1);
+        if (!in_array($lbl, $yearLabels, true)) {
+            $yearLabels[] = $lbl;
+        }
+    }
+    rsort($yearLabels);
+
+    return [
+        'departments'    => $depts,
+        'levels'         => $levels,
+        'tracks'         => $tracks,
+        'academic_years' => $yearLabels,
+        'default_year'   => $defaultYear,
+    ];
 }
 
 function start_session(array $u): void {
@@ -116,11 +199,14 @@ function user_payload(array $u): array {
     return [
         'id'                  => (int) $u['id'],
         'name'                => $u['name'],
+        'first_name'          => (string) ($u['first_name'] ?? ''),
+        'last_name'           => (string) ($u['last_name'] ?? ''),
         'email'               => $u['email'],
         'role'                => $effRole,
         'role_label'          => user_role_label($effRole),
         'department'          => $u['department'] ?? 'Genie Informatique',
         'level'               => $u['level'] ?? '2A',
+        'academic_year'       => (string) ($u['academic_year'] ?? ''),
         'track_id'            => isset($u['track_id']) && $u['track_id'] !== null ? (int) $u['track_id'] : null,
         'track_code'          => $u['track_code'] ?? null,
         'track_name'          => $u['track_name'] ?? null,
@@ -234,6 +320,10 @@ function check_code(int $userId, string $purpose, string $code): bool {
 
 switch ($action) {
 
+    case 'register_options':
+        out(sekou_register_options(db()));
+        break;
+
     case 'save_preferences':
         require_post();
         $u = require_active_user();
@@ -315,14 +405,51 @@ switch ($action) {
         ]);
         break;
 
-    // Étape 1 de l'inscription : crée le compte (non vérifié) et envoie un code
+    // Étape 1 de l'inscription : crée le compte (non vérifié) avec le profil académique ESP et envoie le code par email
     case 'register':
         require_post();
-        $email    = clean_email($input['email'] ?? '');
-        $password = (string) ($input['password'] ?? '');
-        $confirm  = (string) ($input['confirm'] ?? '');
+        $firstName    = clean_person_name($input['first_name'] ?? '', 'Prénom');
+        $lastName     = clean_person_name($input['last_name'] ?? '', 'Nom');
+        $department   = trim((string) ($input['department'] ?? ''));
+        $level        = strtoupper(trim((string) ($input['level'] ?? '')));
+        $academicYear = check_academic_year($input['academic_year'] ?? '');
+        $trackIdRaw   = $input['track_id'] ?? null;
+        $trackId      = ($trackIdRaw !== null && $trackIdRaw !== '') ? (int) $trackIdRaw : null;
+        $email        = clean_email($input['email'] ?? '');
+        $password     = (string) ($input['password'] ?? '');
+        $confirm      = (string) ($input['confirm'] ?? '');
+
         check_email($email);
         check_new_password($password, $confirm);
+
+        $pdo = db();
+        $opts = sekou_register_options($pdo);
+
+        // Validation stricte du département contre le référentiel actif (jamais 'ESP')
+        $validDepts = array_map(static fn($d) => (string) $d['name'], $opts['departments']);
+        if ($department === '' || !in_array($department, $validDepts, true)) {
+            fail(400, 'Département invalide ou non disponible.');
+        }
+
+        // Validation stricte de la classe contre le référentiel actif (DUT1, DUT2, L1, L2, L3 uniquement — ZÉRO DIC)
+        $validLevels = array_map(static fn($l) => strtoupper((string) $l['code']), $opts['levels']);
+        if ($level === '' || !in_array($level, $validLevels, true)) {
+            fail(400, 'Classe invalide. Choisis une classe du périmètre autorisé (DUT1, DUT2, L1, L2 ou L3).');
+        }
+
+        // Validation du parcours optionnel (GLSI / TR) lié au département choisi
+        if ($trackId !== null) {
+            $matchingTrack = false;
+            foreach ($opts['tracks'] as $tr) {
+                if ((int) $tr['id'] === $trackId && (string) ($tr['department_name'] ?? '') === $department) {
+                    $matchingTrack = true;
+                    break;
+                }
+            }
+            if (!$matchingTrack) {
+                fail(400, 'Parcours académique invalide pour ce département.');
+            }
+        }
 
         $bucket = 'register:' . client_ip();
         throttle_check($bucket, 10, 3600);
@@ -336,15 +463,35 @@ switch ($action) {
             fail(409, 'Cette adresse email est déjà utilisée.');
         }
 
+        $fullName = mb_substr($firstName . ' ' . $lastName, 0, 100);
         $hash = password_hash($password, PASSWORD_DEFAULT);
-        if ($u) { // inscription commencée mais jamais confirmée : on repart de zéro
-            db()->prepare('UPDATE users SET password_hash = ? WHERE id = ?')->execute([$hash, $u['id']]);
+
+        if ($u) { // inscription commencée mais jamais confirmée : on met à jour le profil complet
+            $pdo->prepare(
+                'UPDATE users
+                 SET name = ?, first_name = ?, last_name = ?, department = ?, level = ?,
+                     academic_year = ?, track_id = ?, password_hash = ?
+                 WHERE id = ?'
+            )->execute([$fullName, $firstName, $lastName, $department, $level, $academicYear, $trackId, $hash, $u['id']]);
             $userId = (int) $u['id'];
         } else {
-            $name = mb_substr(strstr($email, '@', true), 0, 100);
-            $st = db()->prepare('INSERT INTO users (name, email, password_hash) VALUES (?, ?, ?) RETURNING id');
-            $st->execute([$name, $email, $hash]);
+            $st = $pdo->prepare(
+                'INSERT INTO users (name, first_name, last_name, email, password_hash, role, department, level, academic_year, track_id)
+                 VALUES (?, ?, ?, ?, ?, \'student\', ?, ?, ?, ?) RETURNING id'
+            );
+            $st->execute([$fullName, $firstName, $lastName, $email, $hash, $department, $level, $academicYear, $trackId]);
             $userId = (int) $st->fetchColumn();
+        }
+
+        if ($trackId !== null) {
+            try {
+                $pdo->prepare(
+                    'INSERT INTO user_track_changes (user_id, old_track_id, new_track_id, is_initial_choice, is_admin_exception, reason)
+                     VALUES (?, NULL, ?, TRUE, FALSE, ?)'
+                )->execute([$userId, $trackId, 'Choix initial lors de l\'inscription']);
+            } catch (Throwable $e) {
+                // Non bloquant
+            }
         }
 
         if (issue_code($userId, 'verify', $email) === 'error') {
@@ -353,7 +500,7 @@ switch ($action) {
         out(['status' => 'verify_needed', 'email' => $email]);
         break;
 
-    // Étape 2 : l'utilisateur saisit le code reçu par email
+    // Étape 2 : l'utilisateur saisit le code reçu par email pour activer son compte puis se connecter
     case 'verify':
         require_post();
         $email = clean_email($input['email'] ?? '');
@@ -375,8 +522,12 @@ switch ($action) {
         }
 
         db()->prepare('UPDATE users SET email_verified_at = CURRENT_TIMESTAMP WHERE id = ?')->execute([$u['id']]);
-        start_session($u);
-        out(['user' => user_payload($u)]);
+        out([
+            'ok'       => true,
+            'verified' => true,
+            'email'    => $u['email'],
+            'message'  => 'Compte vérifié avec succès ! Tu peux maintenant te connecter.',
+        ]);
         break;
 
     case 'resend':

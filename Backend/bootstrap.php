@@ -88,7 +88,8 @@ function db_release(): void {
 
 function get_user_record(int $uid): ?array {
     $st = db()->prepare(
-        'SELECT u.id, u.name, u.email, u.role, u.department, u.level, u.track_id,
+        'SELECT u.id, u.name, u.first_name, u.last_name, u.email, u.role, u.department, u.level,
+                u.academic_year, u.track_id,
                 t.code AS track_code, t.name AS track_name,
                 u.is_active, u.disabled_at, u.disabled_reason, u.session_version,
                 u.email_verified_at, CAST(u.created_at AS timestamp(0)) AS created_at,
