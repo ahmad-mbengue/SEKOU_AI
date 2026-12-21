@@ -207,9 +207,16 @@ final class DocumentAccessGuard {
             } elseif ($department !== '' && $department !== 'ESP' && $level !== '' && $level !== 'Tous') {
                 $scope = 'promotion';
             } elseif ($user !== null) {
-                $scope      = 'promotion';
-                $department = $department !== '' ? $department : self::norm($user['department'] ?? '');
-                $level      = $level !== '' ? $level : self::norm($user['level'] ?? '');
+                $uRole = self::resolveRole($user, $cfg);
+                if ($uRole === 'super_admin' && $department === '' && $level === '') {
+                    $scope      = 'esp';
+                    $department = 'ESP';
+                    $level      = 'Tous';
+                } else {
+                    $scope      = 'promotion';
+                    $department = $department !== '' ? $department : self::norm($user['department'] ?? '');
+                    $level      = $level !== '' ? $level : self::norm($user['level'] ?? '');
+                }
             }
         }
 

@@ -2489,13 +2489,32 @@ async function loadDocs() {
     if (scopeEl && data.role) {
       const isSuper = Boolean(data.is_super_admin);
       const isAdmin = data.role === "admin" || isSuper;
+      const uDept = user?.department || "Genie Informatique";
+      const uLvl = user?.level || "";
       Array.from(scopeEl.options).forEach((opt) => {
-        const sc = (opt.value || "").split("|")[0];
-        if (sc === "esp") opt.hidden = !isSuper;
-        else if (sc === "department") opt.hidden = !isAdmin;
-        else opt.hidden = false;
+        const parts = (opt.value || "").split("|");
+        const sc = parts[0];
+        if (sc === "esp") {
+          opt.hidden = !isSuper;
+        } else if (sc === "department") {
+          opt.hidden = !isAdmin;
+        } else if (isAdmin) {
+          opt.hidden = false;
+        } else {
+          // Délégué : uniquement sa propre promotion
+          opt.hidden = !(parts[1] === uDept && parts[2] === uLvl);
+        }
       });
-      if (scopeEl.selectedOptions[0]?.hidden) scopeEl.selectedIndex = 0;
+      if (isSuper && scopeEl.dataset.userPicked !== "1") {
+        scopeEl.value = "esp|ESP|Tous";
+      } else if (scopeEl.selectedOptions[0]?.hidden) {
+        const firstVisible = Array.from(scopeEl.options).find((o) => !o.hidden);
+        if (firstVisible) scopeEl.value = firstVisible.value;
+      }
+      if (!scopeEl.dataset.boundChange) {
+        scopeEl.dataset.boundChange = "1";
+        scopeEl.addEventListener("change", () => { scopeEl.dataset.userPicked = "1"; });
+      }
     }
 
     if (docsStatsEl) {
@@ -2554,9 +2573,37 @@ async function loadDocs() {
       dlBtn.className = "doc-view-btn";
       dlBtn.textContent = "Télécharger";
       dlBtn.addEventListener("click", () => {
-        window.open(`${API}/docs.php?action=download&id=${doc.id}`, "_blank", "noopener");
+        window.open(`${API_URL}/docs.php?action=download&id=${doc.id}`, "_blank", "noopener");
       });
       actionsWrap.appendChild(dlBtn);
+
+      if (data.is_super_admin && doc.visibility_scope !== "esp") {
+        const pubBtn = document.createElement("button");
+        pubBtn.type = "button";
+        pubBtn.className = "doc-view-btn";
+        pubBtn.textContent = "Rendre public (ESP)";
+        pubBtn.title = "Rendre ce document accessible à tous les utilisateurs de l'ESP";
+        pubBtn.addEventListener("click", async () => {
+          pubBtn.disabled = true;
+          try {
+            const ur = await postJson("/docs.php?action=update", {
+              id: doc.id,
+              visibility_scope: "esp",
+              department: "ESP",
+              level: "Tous",
+              track_id: null,
+            });
+            const udata = await ur.json();
+            if (!ur.ok) throw new Error(udata.error || "Erreur.");
+            showToast(`"${doc.title}" est maintenant accessible à toute l'ESP !`);
+            loadDocs();
+          } catch (err) {
+            showToast("Erreur : " + err.message);
+            pubBtn.disabled = false;
+          }
+        });
+        actionsWrap.appendChild(pubBtn);
+      }
 
       if (doc.can_delete) {
         const delBtn = document.createElement("button");
@@ -2710,10 +2757,10 @@ async function importKnowledgeFiles(fileList) {
   const titleEl = document.getElementById("doc-title");
   const submitBtn = document.getElementById("doc-submit-btn");
 
-  const scopeParts = (scopeEl?.value || "promotion|Genie Informatique|2A").split("|");
-  const visibility_scope = scopeParts.length === 3 ? scopeParts[0] : "promotion";
+  const scopeParts = (scopeEl?.value || (user?.is_super_admin ? "esp|ESP|Tous" : `promotion|${user?.department || "Genie Informatique"}|${user?.level || "DUT2"}`)).split("|");
+  const visibility_scope = scopeParts.length === 3 ? scopeParts[0] : "esp";
   const department = scopeParts.length === 3 ? scopeParts[1] : scopeParts[0];
-  const level = scopeParts.length === 3 ? scopeParts[2] : (scopeParts[1] || "2A");
+  const level = scopeParts.length === 3 ? scopeParts[2] : (scopeParts[1] || "Tous");
   const category = catEl?.value || "cours";
   const sourceBase = (srcEl?.value || "").trim();
 
@@ -2810,10 +2857,10 @@ docsCreateForm?.addEventListener("submit", async (e) => {
   const contentEl = document.getElementById("doc-content");
   const submitBtn = document.getElementById("doc-submit-btn");
 
-  const scopeParts = (scopeEl?.value || "promotion|Genie Informatique|2A").split("|");
-  const visibility_scope = scopeParts.length === 3 ? scopeParts[0] : "promotion";
+  const scopeParts = (scopeEl?.value || (user?.is_super_admin ? "esp|ESP|Tous" : `promotion|${user?.department || "Genie Informatique"}|${user?.level || "DUT2"}`)).split("|");
+  const visibility_scope = scopeParts.length === 3 ? scopeParts[0] : "esp";
   const department = scopeParts.length === 3 ? scopeParts[1] : scopeParts[0];
-  const level = scopeParts.length === 3 ? scopeParts[2] : (scopeParts[1] || "2A");
+  const level = scopeParts.length === 3 ? scopeParts[2] : (scopeParts[1] || "Tous");
   if (submitBtn) submitBtn.disabled = true;
   try {
     const r = await postJson("/docs.php?action=create", {
