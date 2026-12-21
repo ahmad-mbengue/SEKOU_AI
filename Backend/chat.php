@@ -6,6 +6,7 @@ require __DIR__ . '/file_tools.php';
 require __DIR__ . '/memory.php';
 require_once __DIR__ . '/AI/AiGateway.php';
 require_once __DIR__ . '/Agents/Orchestrator.php';
+require_once __DIR__ . '/Plugins/PluginRegistry.php';
 
 $startedAt = microtime(true);
 
@@ -108,6 +109,8 @@ $ragHits       = [];
 $ragSources    = [];
 $ragCitations  = [];
 $ragContext    = '';
+$pluginBlocks  = [];
+$pluginsUsed   = [];
 $reply         = '';
 $routeTier     = 'cache';
 $resolvedTier  = 'fast';
@@ -123,6 +126,19 @@ if ($cached !== null) {
     $usedModel  = $cached['model_used'] ?: ($config['fallback_model'] ?? $config['model']);
     $cacheHit   = true;
 } else {
+    // Exécution des plugins natifs activés par l'utilisateur (et autorisés par le Super Admin)
+    if ($message !== '' && $mode !== 'image') {
+        $pluginRes = PluginRegistry::runEnabledPlugins($pdo, $user, $message, [
+            'files' => $files,
+            'mode'  => $mode,
+        ]);
+        $pluginBlocks = $pluginRes['blocks'] ?? [];
+        $pluginsUsed  = $pluginRes['used_plugins'] ?? [];
+        if (!empty($pluginsUsed)) {
+            $cacheable = false;
+        }
+    }
+
     // Recherche hybride sécurisée via DocumentAccessGuard (Lots 2 & 8)
     $ragPolicy = $turnAnalysis['rag_policy'] ?? 'search';
     $ragQuery  = trim((string) ($turnAnalysis['rag_query'] ?? $message));
@@ -201,6 +217,9 @@ if ($cached !== null) {
     if ($ragContext !== '') {
         $turnParts[] = ['text' => $ragContext];
     }
+    foreach ($pluginBlocks as $pBlock) {
+        $turnParts[] = ['text' => $pBlock];
+    }
     if (!empty($turnAnalysis['prompt_directive'])) {
         $turnParts[] = ['text' => $turnAnalysis['prompt_directive'] . "\n\n"];
     }
@@ -229,6 +248,13 @@ if ($cached !== null) {
     // E-03 : libère la référence locale $pdo AVANT l'appel IA pour que db_release() ferme réellement la connexion PostgreSQL
     unset($pdo);
     $gateway = new AiGateway($config);
+    $hasWebPlugin = false;
+    foreach ($pluginsUsed as $pu) {
+        if (in_array($pu['id'] ?? '', ['github_explorer', 'web_reader', 'network_calc', 'quiz_flashcards'], true)) {
+            $hasWebPlugin = true;
+            break;
+        }
+    }
     $gwRes = SekouOrchestrator::execute($gateway, [
         'user'                 => $user,
         'conversation_id'      => $convId,
@@ -238,7 +264,7 @@ if ($cached !== null) {
         'files'                => $files,
         'history'              => $history,
         'payload'              => $payload,
-        'allow_search'         => empty($ragHits),
+        'allow_search'         => empty($ragHits) && !$hasWebPlugin,
         'timeout_seconds'      => 65,
         'correlation_id'       => $correlationId,
         'orchestrator_enabled' => (bool) ($config['orchestrator_enabled'] ?? true),
@@ -403,6 +429,7 @@ echo json_encode([
     'reply'                => $reply,
     'sources'              => $ragSources,
     'citations'            => $ragCitations,
+    'plugins_used'         => $pluginsUsed,
     'generated_files'      => $generatedFiles,
     'generated_images'     => $generatedImages,
     'user_message_id'      => $userMsgId,

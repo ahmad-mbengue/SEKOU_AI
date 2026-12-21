@@ -2609,6 +2609,173 @@
     return card;
   }
 
+  // ===== 6. Widget Quiz & Flashcards Interactifs (Plugin Quiz & Flashcards) =====
+  function createQuizCard(spec) {
+    const title = String(spec?.title || "Quiz interactif Sekou");
+    const rawQs = Array.isArray(spec?.questions) ? spec.questions : [];
+    const questions = rawQs
+      .filter((q) => q && typeof q.question === "string" && Array.isArray(q.options) && q.options.length >= 2)
+      .map((q) => ({
+        question: String(q.question).trim(),
+        options: q.options.map((o) => String(o)),
+        answer: Math.max(0, Math.min(q.options.length - 1, Number(q.answer) || 0)),
+        explanation: String(q.explanation || "").trim(),
+      }));
+
+    const card = document.createElement("div");
+    card.className = "viz-card quiz-card";
+
+    if (!questions.length) {
+      card.textContent = "Quiz vide ou invalide.";
+      return card;
+    }
+
+    let mode = spec?.mode === "flashcards" ? "flashcards" : "quiz";
+    const answers = new Map();
+    let fcIndex = 0;
+    let fcFlipped = false;
+
+    const head = document.createElement("div");
+    head.className = "viz-head";
+    const titles = document.createElement("div");
+    const hTitle = document.createElement("div");
+    hTitle.className = "viz-title";
+    hTitle.textContent = title;
+    const hSub = document.createElement("div");
+    hSub.className = "viz-subtitle";
+    titles.append(hTitle, hSub);
+
+    const actions = document.createElement("div");
+    actions.className = "viz-head-actions";
+    const modeBtn = document.createElement("button");
+    modeBtn.type = "button";
+    modeBtn.className = "mermaid-act-pill";
+    const resetBtn = document.createElement("button");
+    resetBtn.type = "button";
+    resetBtn.className = "mermaid-act-pill";
+    resetBtn.textContent = "Recommencer";
+    actions.append(modeBtn, resetBtn);
+    head.append(titles, actions);
+    card.appendChild(head);
+
+    const body = document.createElement("div");
+    body.className = "quiz-body";
+    card.appendChild(body);
+
+    const updateHeader = () => {
+      modeBtn.textContent = mode === "quiz" ? "Mode Flashcards" : "Mode QCM";
+      if (mode === "quiz") {
+        let correct = 0;
+        answers.forEach((chosen, idx) => {
+          if (questions[idx] && chosen === questions[idx].answer) correct++;
+        });
+        hSub.textContent = `QCM interactif · ${questions.length} question(s) · Score : ${correct}/${answers.size}`;
+      } else {
+        hSub.textContent = `Flashcards · Carte ${fcIndex + 1} / ${questions.length} (appuie pour retourner)`;
+      }
+    };
+
+    const renderBody = () => {
+      updateHeader();
+      body.textContent = "";
+
+      if (mode === "flashcards") {
+        const cur = questions[fcIndex];
+        const fc = document.createElement("button");
+        fc.type = "button";
+        fc.className = `flashcard-box${fcFlipped ? " flipped" : ""}`;
+        const sideLbl = document.createElement("div");
+        sideLbl.className = "flashcard-side";
+        sideLbl.textContent = fcFlipped ? "RÉPONSE" : "QUESTION";
+        const content = document.createElement("div");
+        content.className = "flashcard-content";
+        content.textContent = fcFlipped
+          ? `${cur.options[cur.answer]}${cur.explanation ? "\n\n" + cur.explanation : ""}`
+          : cur.question;
+        fc.append(sideLbl, content);
+        fc.addEventListener("click", () => {
+          fcFlipped = !fcFlipped;
+          renderBody();
+        });
+
+        const nav = document.createElement("div");
+        nav.className = "flashcard-nav";
+        const prevBtn = document.createElement("button");
+        prevBtn.type = "button";
+        prevBtn.className = "btn-mini";
+        prevBtn.textContent = "← Précédente";
+        prevBtn.disabled = fcIndex === 0;
+        prevBtn.addEventListener("click", () => { fcIndex = Math.max(0, fcIndex - 1); fcFlipped = false; renderBody(); });
+
+        const nextBtn = document.createElement("button");
+        nextBtn.type = "button";
+        nextBtn.className = "btn-primary-mini";
+        nextBtn.textContent = "Suivante →";
+        nextBtn.disabled = fcIndex >= questions.length - 1;
+        nextBtn.addEventListener("click", () => { fcIndex = Math.min(questions.length - 1, fcIndex + 1); fcFlipped = false; renderBody(); });
+
+        nav.append(prevBtn, nextBtn);
+        body.append(fc, nav);
+        return;
+      }
+
+      questions.forEach((q, qIdx) => {
+        const qBox = document.createElement("div");
+        qBox.className = "quiz-q-box";
+        const qTitle = document.createElement("div");
+        qTitle.className = "quiz-q-title";
+        qTitle.textContent = `${qIdx + 1}. ${q.question}`;
+        qBox.appendChild(qTitle);
+
+        const optsWrap = document.createElement("div");
+        optsWrap.className = "quiz-opts";
+        const chosen = answers.has(qIdx) ? answers.get(qIdx) : null;
+
+        q.options.forEach((optText, oIdx) => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "quiz-opt";
+          btn.textContent = `${String.fromCharCode(65 + oIdx)}. ${optText}`;
+          if (chosen !== null) {
+            btn.disabled = true;
+            if (oIdx === q.answer) btn.classList.add("correct");
+            else if (oIdx === chosen) btn.classList.add("wrong");
+          } else {
+            btn.addEventListener("click", () => {
+              answers.set(qIdx, oIdx);
+              renderBody();
+            });
+          }
+          optsWrap.appendChild(btn);
+        });
+        qBox.appendChild(optsWrap);
+
+        if (chosen !== null && q.explanation) {
+          const exp = document.createElement("div");
+          exp.className = `quiz-exp ${chosen === q.answer ? "ok" : "ko"}`;
+          exp.textContent = (chosen === q.answer ? "✓ Exact ! " : "✗ Correction : ") + q.explanation;
+          qBox.appendChild(exp);
+        }
+        body.appendChild(qBox);
+      });
+    };
+
+    modeBtn.addEventListener("click", () => {
+      mode = mode === "quiz" ? "flashcards" : "quiz";
+      fcFlipped = false;
+      renderBody();
+    });
+    resetBtn.addEventListener("click", () => {
+      answers.clear();
+      fcIndex = 0;
+      fcFlipped = false;
+      renderBody();
+    });
+
+    renderBody();
+    return card;
+  }
+
   window.SekouVisuals = {
     compileMathExpr,
     createChartCard,
@@ -2616,6 +2783,7 @@
     createMermaidCard,
     createUseCaseCard,
     createPlantUmlCard,
+    createQuizCard,
     sanitizeMermaidCode,
     parseUseCaseModel,
     renderUseCaseSvg,

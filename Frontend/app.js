@@ -274,7 +274,7 @@ const DEFAULT_PREFS = {
   voice_name: "",
   send_shortcut: "enter",
   show_meta_badges: true,
-  sidebar_items: { images: true, library: true, tools: true },
+  sidebar_items: { images: true, library: true, plugins: true, tools: true },
 };
 
 let userPrefs = (() => {
@@ -311,7 +311,7 @@ function applyUserPreferences(prefs, syncAiSelect = false) {
       }
     }
   }
-  const sb = { images: true, library: true, tools: true, ...(userPrefs.sidebar_items || {}) };
+  const sb = { images: true, library: true, plugins: true, tools: true, ...(userPrefs.sidebar_items || {}) };
   document.querySelectorAll("[data-sidebar-key]").forEach((btn) => {
     const key = btn.dataset.sidebarKey;
     if (key && key in sb) btn.hidden = !sb[key];
@@ -669,6 +669,158 @@ document.getElementById("images-create-new-btn")?.addEventListener("click", () =
   text.focus();
 });
 
+// ===== Catalogue Plugins Sekou AI =====
+const pluginsModal = document.getElementById("plugins-modal");
+const pluginsListEl = document.getElementById("plugins-catalog-list");
+const pluginsActiveBadge = document.getElementById("plugins-active-badge");
+
+function updatePluginsBadge(plugins) {
+  if (!pluginsActiveBadge || !Array.isArray(plugins)) return;
+  const activeCount = plugins.filter((p) => p.effective_enabled).length;
+  pluginsActiveBadge.textContent = String(activeCount);
+  pluginsActiveBadge.hidden = activeCount <= 0;
+}
+
+function renderPluginsCatalog(plugins, isSuperAdmin) {
+  if (!pluginsListEl) return;
+  updatePluginsBadge(plugins);
+  pluginsListEl.textContent = "";
+  if (!Array.isArray(plugins) || !plugins.length) {
+    pluginsListEl.innerHTML = '<p class="chat-list-empty">Aucun plugin disponible.</p>';
+    return;
+  }
+
+  plugins.forEach((pl) => {
+    const card = document.createElement("div");
+    card.className = `plugin-card${pl.effective_enabled ? " enabled" : ""}${!pl.globally_enabled ? " globally-off" : ""}`;
+
+    const head = document.createElement("div");
+    head.className = "plugin-card-head";
+
+    const info = document.createElement("div");
+    info.className = "plugin-card-info";
+    const titleRow = document.createElement("div");
+    titleRow.className = "plugin-title-row";
+    const strong = document.createElement("strong");
+    strong.textContent = pl.name;
+    const cat = document.createElement("span");
+    cat.className = "plugin-cat-pill";
+    cat.textContent = pl.category || "Outil";
+    titleRow.append(strong, cat);
+
+    const tagline = document.createElement("div");
+    tagline.className = "plugin-tagline";
+    tagline.textContent = pl.tagline || "";
+    info.append(titleRow, tagline);
+
+    const swLabel = document.createElement("label");
+    swLabel.className = "switch-mini";
+    swLabel.title = pl.globally_enabled ? "Activer / désactiver pour mon compte" : "Désactivé globalement par le Super Admin";
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.checked = Boolean(pl.effective_enabled);
+    cb.disabled = !pl.globally_enabled;
+    const slider = document.createElement("span");
+    slider.className = "switch-slider";
+    cb.addEventListener("change", async () => {
+      cb.disabled = true;
+      try {
+        const r = await postJson("/plugins.php?action=toggle_user", { plugin_id: pl.id, enabled: cb.checked });
+        const d = await r.json();
+        if (!r.ok) throw new Error(d.error || "Erreur.");
+        renderPluginsCatalog(d.plugins, isSuperAdmin);
+        showToast(`${pl.name} ${cb.checked ? "activé" : "désactivé"}.`);
+      } catch (err) {
+        cb.checked = !cb.checked;
+        cb.disabled = false;
+        showToast("Erreur : " + err.message);
+      }
+    });
+    swLabel.append(cb, slider);
+    head.append(info, swLabel);
+
+    const desc = document.createElement("p");
+    desc.className = "plugin-desc";
+    desc.textContent = pl.description || "";
+
+    const foot = document.createElement("div");
+    foot.className = "plugin-card-foot";
+
+    if (!pl.globally_enabled) {
+      const offNote = document.createElement("span");
+      offNote.className = "plugin-off-note";
+      offNote.textContent = "Désactivé par l'administrateur ESP";
+      foot.appendChild(offNote);
+    } else if (pl.sample_prompt) {
+      const tryBtn = document.createElement("button");
+      tryBtn.type = "button";
+      tryBtn.className = "btn-mini";
+      tryBtn.textContent = "Essayer dans le chat";
+      tryBtn.addEventListener("click", () => {
+        if (!pl.effective_enabled) {
+          showToast("Active d'abord ce plugin pour l'utiliser.");
+          return;
+        }
+        if (pluginsModal) pluginsModal.hidden = true;
+        text.value = pl.sample_prompt;
+        resizeComposer();
+        updateRightButton();
+        text.focus();
+      });
+      foot.appendChild(tryBtn);
+    }
+
+    if (isSuperAdmin) {
+      const gWrap = document.createElement("label");
+      gWrap.className = "plugin-global-row";
+      const gCb = document.createElement("input");
+      gCb.type = "checkbox";
+      gCb.checked = Boolean(pl.globally_enabled);
+      gCb.addEventListener("change", async () => {
+        gCb.disabled = true;
+        try {
+          const r = await postJson("/plugins.php?action=toggle_global", { plugin_id: pl.id, enabled: gCb.checked });
+          const d = await r.json();
+          if (!r.ok) throw new Error(d.error || "Erreur.");
+          renderPluginsCatalog(d.plugins, true);
+          showToast(`${pl.name} ${gCb.checked ? "autorisé" : "coupé"} pour toute l'ESP.`);
+        } catch (err) {
+          gCb.checked = !gCb.checked;
+          gCb.disabled = false;
+          showToast("Erreur : " + err.message);
+        }
+      });
+      const gTxt = document.createElement("span");
+      gTxt.textContent = "Autorisé pour toute l'ESP";
+      gWrap.append(gCb, gTxt);
+      foot.appendChild(gWrap);
+    }
+
+    card.append(head, desc, foot);
+    pluginsListEl.appendChild(card);
+  });
+}
+
+async function openPluginsModal() {
+  if (!pluginsModal) return;
+  closeMoreMenu();
+  if (!isDesktop()) closeSidebar();
+  pluginsModal.hidden = false;
+  if (pluginsListEl) pluginsListEl.innerHTML = '<p class="chat-list-empty">Chargement des plugins…</p>';
+  try {
+    const r = await api("/plugins.php");
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || "Erreur.");
+    renderPluginsCatalog(d.plugins || [], Boolean(d.is_super_admin));
+  } catch (err) {
+    if (pluginsListEl) pluginsListEl.textContent = "Impossible de charger les plugins : " + err.message;
+  }
+}
+
+document.getElementById("nav-plugins-btn")?.addEventListener("click", openPluginsModal);
+document.getElementById("close-plugins-btn")?.addEventListener("click", () => { if (pluginsModal) pluginsModal.hidden = true; });
+pluginsModal?.addEventListener("click", (e) => { if (e.target === pluginsModal) pluginsModal.hidden = true; });
+
 document.getElementById("nav-tools-btn")?.addEventListener("click", () => {
   closeMoreMenu();
   closeSidebar();
@@ -707,12 +859,14 @@ document.getElementById("more-monitoring")?.addEventListener("click", () => {
 });
 document.getElementById("more-customize-sidebar")?.addEventListener("click", () => {
   closeMoreMenu();
-  const sb = { images: true, library: true, tools: true, ...(userPrefs.sidebar_items || {}) };
+  const sb = { images: true, library: true, plugins: true, tools: true, ...(userPrefs.sidebar_items || {}) };
   const cImg = document.getElementById("sb-toggle-images");
   const cLib = document.getElementById("sb-toggle-library");
+  const cPlg = document.getElementById("sb-toggle-plugins");
   const cTls = document.getElementById("sb-toggle-tools");
   if (cImg) cImg.checked = Boolean(sb.images);
   if (cLib) cLib.checked = Boolean(sb.library);
+  if (cPlg) cPlg.checked = Boolean(sb.plugins);
   if (cTls) cTls.checked = Boolean(sb.tools);
   if (sidebarPrefsModal) sidebarPrefsModal.hidden = false;
 });
@@ -725,6 +879,7 @@ document.getElementById("sidebar-prefs-form")?.addEventListener("submit", async 
     sidebar_items: {
       images: Boolean(document.getElementById("sb-toggle-images")?.checked),
       library: Boolean(document.getElementById("sb-toggle-library")?.checked),
+      plugins: Boolean(document.getElementById("sb-toggle-plugins")?.checked),
       tools: Boolean(document.getElementById("sb-toggle-tools")?.checked),
     },
   };
@@ -1454,6 +1609,7 @@ document.addEventListener("keydown", (e) => {
     closeEffortPopover();
     if (docsModal && !docsModal.hidden) closeDocsModal();
     if (libraryPickerModal && !libraryPickerModal.hidden) closeLibraryPickerModal();
+    if (pluginsModal && !pluginsModal.hidden) pluginsModal.hidden = true;
     if (!isDesktop()) closeSidebar();
   }
 });
@@ -2186,10 +2342,20 @@ async function send(message = "") {
       renderGeneratedFiles(wait, data.generated_files);
     }
 
-    if (userPrefs.show_meta_badges !== false && ((Array.isArray(data.sources) && data.sources.length > 0) || data.meta?.cached)) {
+    const hasPlugins = Array.isArray(data.plugins_used) && data.plugins_used.length > 0;
+    const hasSources = Array.isArray(data.sources) && data.sources.length > 0;
+    if (userPrefs.show_meta_badges !== false && (hasSources || hasPlugins || data.meta?.cached || data.meta?.routing_notice)) {
       const srcBox = document.createElement("div");
       srcBox.className = "msg-sources";
-      if (Array.isArray(data.sources) && data.sources.length > 0) {
+      if (hasPlugins) {
+        data.plugins_used.forEach((pl) => {
+          const pill = document.createElement("span");
+          pill.className = "msg-source-pill plugin-badge-pill";
+          pill.textContent = `🔌 ${pl.name}${pl.summary ? " · " + pl.summary : ""}`;
+          srcBox.appendChild(pill);
+        });
+      }
+      if (hasSources) {
         const lbl = document.createElement("span");
         lbl.textContent = "Sources ESP :";
         srcBox.appendChild(lbl);
@@ -2212,14 +2378,6 @@ async function send(message = "") {
         noticePill.textContent = data.meta.routing_notice;
         srcBox.appendChild(noticePill);
       }
-      wait.appendChild(srcBox);
-    } else if (userPrefs.show_meta_badges !== false && data.meta?.routing_notice) {
-      const srcBox = document.createElement("div");
-      srcBox.className = "msg-sources";
-      const noticePill = document.createElement("span");
-      noticePill.className = "msg-source-pill";
-      noticePill.textContent = data.meta.routing_notice;
-      srcBox.appendChild(noticePill);
       wait.appendChild(srcBox);
     }
 

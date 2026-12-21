@@ -600,5 +600,33 @@ try {
     assert_true(false, 'Test transactionnel Lots 3/6/9 : ' . $e->getMessage());
 }
 
+// --- Tests Plugins natifs Sekou AI (Anti-SSRF, Réseau IPv4, Quiz, Préférences) ---
+require_once __DIR__ . '/../Backend/Plugins/PluginRegistry.php';
+assert_true(empty(SafeHttpClient::validateUrl('http://example.com')['ok']), 'Plugins anti-SSRF : HTTP non chiffré bloqué');
+assert_true(empty(SafeHttpClient::validateUrl('https://127.0.0.1/admin')['ok']), 'Plugins anti-SSRF : loopback 127.0.0.1 bloqué');
+assert_true(empty(SafeHttpClient::validateUrl('https://169.254.169.254/latest/meta-data')['ok']), 'Plugins anti-SSRF : métadonnées cloud 169.254.169.254 bloquées');
+assert_true(empty(SafeHttpClient::validateUrl('https://192.168.1.1/')['ok']), 'Plugins anti-SSRF : IP privée 192.168.1.1 bloquée');
+
+$cidr = NetworkCalcPlugin::computeIpv4Cidr('192.168.10.45', 26);
+assert_true(
+    $cidr !== null
+        && $cidr['network'] === '192.168.10.0'
+        && $cidr['broadcast'] === '192.168.10.63'
+        && $cidr['netmask'] === '255.255.255.192'
+        && $cidr['usable_hosts'] === 62
+        && $cidr['first_host'] === '192.168.10.1'
+        && $cidr['last_host'] === '192.168.10.62',
+    'Plugin Calculateur Réseau : 192.168.10.45/26 calculé avec exactitude (réseau, broadcast, masque, 62 hôtes)'
+);
+
+$plUserOn = ['id' => 1, 'preferences_json' => ['enabled_plugins' => ['network_calc' => true, 'quiz_flashcards' => true]]];
+$plResOn = PluginRegistry::runEnabledPlugins(null, $plUserOn, 'Calcule le réseau 192.168.10.45/26 et fais un quiz dessus.');
+$usedIdsOn = array_map(static fn($p) => $p['id'], $plResOn['used_plugins']);
+assert_true(in_array('network_calc', $usedIdsOn, true) && in_array('quiz_flashcards', $usedIdsOn, true), 'PluginRegistry : déclenche Calculateur Réseau et Quiz quand activés');
+
+$plUserOff = ['id' => 1, 'preferences_json' => ['enabled_plugins' => ['network_calc' => false, 'quiz_flashcards' => false]]];
+$plResOff = PluginRegistry::runEnabledPlugins(null, $plUserOff, 'Calcule le réseau 192.168.10.45/26 et fais un quiz dessus.');
+assert_true(empty($plResOff['used_plugins']), 'PluginRegistry : respecte la désactivation utilisateur (0 plugin exécuté)');
+
 echo "\nRésultat : $passed réussi(s), $failed échoué(s).\n";
 exit($failed > 0 ? 1 : 0);

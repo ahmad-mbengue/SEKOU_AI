@@ -461,5 +461,19 @@ assertTrue(
   assertTrue(bootErr === null, `Démarrage complet de Frontend/app.js sans erreur${bootErr ? " (" + bootErr.message + ")" : ""}`);
 }
 
+// 10. Widget Quiz & Flashcards interactif ([[SEKOU_QUIZ]]...[[/SEKOU_QUIZ]])
+{
+  const quizContainer = new FakeElement("div");
+  const quizMd =
+    'Voici un QCM :\n\n[[SEKOU_QUIZ]]\n{"title":"Pointeurs C","mode":"quiz","questions":[{"question":"Que renvoie malloc en cas d\'échec ?","options":["NULL","0xFF","-1","void"],"answer":0,"explanation":"malloc renvoie NULL si la mémoire est insuffisante."}]}\n[[/SEKOU_QUIZ]]';
+  sandbox.SekouMarkdown.renderFormattedText(quizContainer, quizMd, true);
+  const quizCards = quizContainer.findAll((el) => el.className.includes("quiz-card"));
+  const quizOpts = quizContainer.findAll((el) => el.tagName === "BUTTON" && el.className.includes("quiz-opt"));
+  assertTrue(
+    quizCards.length === 1 && quizOpts.length === 4 && quizContainer.textContent.includes("Pointeurs C"),
+    "Widget Quiz interactif [[SEKOU_QUIZ]] rendu avec titre et 4 options cliquables"
+  );
+}
+
 console.log(`\nRésultat Frontend : ${passed} réussi(s), ${failed} échoué(s).`);
 process.exit(failed > 0 ? 1 : 0);

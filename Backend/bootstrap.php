@@ -154,8 +154,16 @@ function sekou_sanitize_user_preferences(mixed $raw): array {
     $sidebarItems = [
         'images'  => array_key_exists('images', $rawSb) ? (bool) $rawSb['images'] : true,
         'library' => array_key_exists('library', $rawSb) ? (bool) $rawSb['library'] : true,
+        'plugins' => array_key_exists('plugins', $rawSb) ? (bool) $rawSb['plugins'] : true,
         'tools'   => array_key_exists('tools', $rawSb) ? (bool) $rawSb['tools'] : true,
     ];
+
+    $allowedPlugins = ['network_calc', 'github_explorer', 'web_reader', 'quiz_flashcards', 'pro_exporter'];
+    $rawPl = is_array($in['enabled_plugins'] ?? null) ? $in['enabled_plugins'] : [];
+    $enabledPlugins = [];
+    foreach ($allowedPlugins as $pid) {
+        $enabledPlugins[$pid] = array_key_exists($pid, $rawPl) ? (bool) $rawPl[$pid] : true;
+    }
 
     return [
         'theme'               => $theme,
@@ -170,6 +178,7 @@ function sekou_sanitize_user_preferences(mixed $raw): array {
         'send_shortcut'       => $shortcut,
         'show_meta_badges'    => $showMeta,
         'sidebar_items'       => $sidebarItems,
+        'enabled_plugins'     => $enabledPlugins,
     ];
 }
 

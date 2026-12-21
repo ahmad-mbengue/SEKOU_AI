@@ -577,7 +577,7 @@
 
     container.classList.add("msg-formatted");
     const raw = String(content || "");
-    const widgetRegex = /\[\[SEKOU_CHART\]\]([\s\S]*?)\[\[\/SEKOU_CHART\]\]|\[\[SEKOU_GRAPH\]\]([\s\S]*?)\[\[\/SEKOU_GRAPH\]\]|\[\[SEKOU_DIAGRAM\]\]([\s\S]*?)\[\[\/SEKOU_DIAGRAM\]\]|\[\[SEKOU_RENDERED_IMAGE:([^|\]]+)\|([^|\]]*)\|([^\]]+)\]\]/g;
+    const widgetRegex = /\[\[SEKOU_CHART\]\]([\s\S]*?)\[\[\/SEKOU_CHART\]\]|\[\[SEKOU_GRAPH\]\]([\s\S]*?)\[\[\/SEKOU_GRAPH\]\]|\[\[SEKOU_DIAGRAM\]\]([\s\S]*?)\[\[\/SEKOU_DIAGRAM\]\]|\[\[SEKOU_QUIZ\]\]([\s\S]*?)\[\[\/SEKOU_QUIZ\]\]|\[\[SEKOU_RENDERED_IMAGE:([^|\]]+)\|([^|\]]*)\|([^\]]+)\]\]/g;
     let lastIndex = 0;
     let match;
 
@@ -603,11 +603,18 @@
         }
       } else if (match[3] !== undefined && root.SekouVisuals?.createMermaidCard) {
         container.appendChild(root.SekouVisuals.createMermaidCard(match[3].trim()));
-      } else if (match[4] !== undefined && root.SekouVisuals?.createImageCard) {
+      } else if (match[4] !== undefined && root.SekouVisuals?.createQuizCard) {
+        try {
+          const spec = JSON.parse(match[4].trim());
+          container.appendChild(root.SekouVisuals.createQuizCard(spec));
+        } catch {
+          renderMarkdownSegment(container, match[4], handlers);
+        }
+      } else if (match[5] !== undefined && root.SekouVisuals?.createImageCard) {
         container.appendChild(root.SekouVisuals.createImageCard({
-          mime: match[4],
-          prompt: match[5],
-          data: match[6],
+          mime: match[5],
+          prompt: match[6],
+          data: match[7],
           name: "image_sekou.png",
         }, handlers.onEditImage));
       }

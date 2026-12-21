@@ -731,6 +731,14 @@ CREATE TABLE IF NOT EXISTS conversation_operational_memory (
 );
 
 
+-- 7. Plugins natifs Sekou AI (gouvernance globale Super Admin)
+CREATE TABLE IF NOT EXISTS plugin_settings (
+    plugin_id        VARCHAR(60) PRIMARY KEY,
+    globally_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    updated_by       BIGINT NULL REFERENCES users(id) ON DELETE SET NULL,
+    updated_at       TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
 -- Clés étrangères additives sur les métadonnées académiques (M-04)
 DO $$
 BEGIN
