@@ -1,0 +1,20 @@
+{
+  "name": "Sekou AI · ESP Dakar",
+  "short_name": "Sekou AI",
+  "description": "Assistant pédagogique intelligent de l'École Supérieure Polytechnique de Dakar.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#06070b",
+  "theme_color": "#0e1840",
+  "lang": "fr",
+  "icons": [
+    {
+      "src": "logo-mark.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

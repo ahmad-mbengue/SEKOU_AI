@@ -455,10 +455,10 @@
       }
     }
 
-    canvas.addEventListener("mousemove", (e) => {
+    function inspectChartAt(clientX, clientY) {
       const rect = canvas.getBoundingClientRect();
-      const mx = e.clientX - rect.left;
-      const my = e.clientY - rect.top;
+      const mx = clientX - rect.left;
+      const my = clientY - rect.top;
       let found = -1;
       for (const hz of hitZones) {
         if (hz.isPie) {
@@ -484,7 +484,7 @@
         lbl.className = "viz-tt-title";
         lbl.textContent = labels[found];
         tooltip.appendChild(lbl);
-        series.forEach((s, sIdx) => {
+        series.forEach((s) => {
           const row = document.createElement("div");
           row.className = "viz-tt-row";
           const dot = document.createElement("span");
@@ -495,12 +495,23 @@
           row.appendChild(document.createTextNode(`${s.name} : ${formatNumber(val, 2)}${unit}`));
           tooltip.appendChild(row);
         });
-        tooltip.style.left = Math.min(rect.width - 150, Math.max(8, mx + 12)) + "px";
+        const maxLeft = Math.max(8, rect.width - 165);
+        tooltip.style.left = Math.min(maxLeft, Math.max(8, mx + 10)) + "px";
         tooltip.style.top = Math.max(8, my - 24) + "px";
       } else {
         tooltip.hidden = true;
       }
-    });
+    }
+
+    canvas.addEventListener("mousemove", (e) => inspectChartAt(e.clientX, e.clientY));
+    canvas.addEventListener("touchstart", (e) => {
+      const t = e.touches && e.touches[0];
+      if (t) inspectChartAt(t.clientX, t.clientY);
+    }, { passive: true });
+    canvas.addEventListener("touchmove", (e) => {
+      const t = e.touches && e.touches[0];
+      if (t) inspectChartAt(t.clientX, t.clientY);
+    }, { passive: true });
 
     canvas.addEventListener("mouseleave", () => {
       hoverIdx = -1;
@@ -891,6 +902,61 @@
       e.preventDefault();
       zoomBy(e.deltaY > 0 ? 1.15 : 0.87);
     }, { passive: false });
+
+    // Support tactile complet sur mobile : 1 doigt = déplacement + réticule (x, y), 2 doigts = pinch-to-zoom
+    let touchPinch = null;
+    canvas.addEventListener("touchstart", (e) => {
+      if (!e.touches) return;
+      if (e.touches.length === 1) {
+        const t = e.touches[0];
+        const rect = canvas.getBoundingClientRect();
+        dragging = { x: t.clientX, y: t.clientY, xMin, xMax, yMin, yMax };
+        pointer = { x: t.clientX - rect.left, y: t.clientY - rect.top };
+        touchPinch = null;
+        draw();
+      } else if (e.touches.length === 2) {
+        dragging = null;
+        pointer = null;
+        const [t1, t2] = e.touches;
+        touchPinch = {
+          dist: Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY) || 1,
+          xMin, xMax, yMin, yMax,
+        };
+      }
+    }, { passive: false });
+
+    canvas.addEventListener("touchmove", (e) => {
+      if (!e.touches) return;
+      e.preventDefault();
+      if (e.touches.length === 1 && dragging) {
+        const t = e.touches[0];
+        const rect = canvas.getBoundingClientRect();
+        const dx = ((t.clientX - dragging.x) / rect.width) * (dragging.xMax - dragging.xMin);
+        const dy = ((t.clientY - dragging.y) / rect.height) * (dragging.yMax - dragging.yMin);
+        xMin = dragging.xMin - dx; xMax = dragging.xMax - dx;
+        yMin = dragging.yMin + dy; yMax = dragging.yMax + dy;
+        pointer = { x: t.clientX - rect.left, y: t.clientY - rect.top };
+        draw();
+      } else if (e.touches.length === 2 && touchPinch) {
+        const [t1, t2] = e.touches;
+        const dist = Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY) || 1;
+        const factor = Math.min(4, Math.max(0.25, touchPinch.dist / dist));
+        const cx = (touchPinch.xMin + touchPinch.xMax) / 2;
+        const cy = (touchPinch.yMin + touchPinch.yMax) / 2;
+        const hx = ((touchPinch.xMax - touchPinch.xMin) / 2) * factor;
+        const hy = ((touchPinch.yMax - touchPinch.yMin) / 2) * factor;
+        xMin = cx - hx; xMax = cx + hx;
+        yMin = cy - hy; yMax = cy + hy;
+        draw();
+      }
+    }, { passive: false });
+
+    canvas.addEventListener("touchend", (e) => {
+      if (!e.touches || e.touches.length === 0) {
+        dragging = null;
+        touchPinch = null;
+      }
+    }, { passive: true });
 
     if (typeof ResizeObserver !== "undefined") {
       new ResizeObserver(draw).observe(plotArea);
@@ -1588,6 +1654,25 @@
     stage.innerHTML = svgMarkup;
     card.appendChild(stage);
 
+    const touchHint = document.createElement("div");
+    touchHint.className = "diagram-touch-hint";
+    touchHint.textContent = "Glisse ↔ pour parcourir · Appuie sur le diagramme pour zoomer";
+    card.appendChild(touchHint);
+
+    let ucTapStart = null;
+    stage.addEventListener("touchstart", (e) => {
+      const t = e.touches && e.touches[0];
+      ucTapStart = t ? { x: t.clientX, y: t.clientY } : null;
+    }, { passive: true });
+    stage.addEventListener("touchend", (e) => {
+      const t = e.changedTouches && e.changedTouches[0];
+      if (!ucTapStart || !t) return;
+      if (Math.hypot(t.clientX - ucTapStart.x, t.clientY - ucTapStart.y) < 10) {
+        openMermaidLightbox(stage.innerHTML, title);
+      }
+      ucTapStart = null;
+    }, { passive: true });
+
     const sourceBox = document.createElement("pre");
     sourceBox.className = "md-pre mermaid-source";
     sourceBox.hidden = true;
@@ -2043,6 +2128,28 @@
       stage.style.transform = `scale(${zoom})`;
     };
 
+    // Support pinch-to-zoom tactile (2 doigts) dans le plein écran diagramme
+    let lbPinch = null;
+    viewport.addEventListener("touchstart", (e) => {
+      if (e.touches && e.touches.length === 2) {
+        const [t1, t2] = e.touches;
+        lbPinch = {
+          dist: Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY) || 1,
+          startZoom: zoom,
+        };
+      }
+    }, { passive: true });
+    viewport.addEventListener("touchmove", (e) => {
+      if (e.touches && e.touches.length === 2 && lbPinch) {
+        e.preventDefault();
+        const [t1, t2] = e.touches;
+        const dist = Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY) || 1;
+        zoom = Math.min(3.2, Math.max(0.45, Number((lbPinch.startZoom * (dist / lbPinch.dist)).toFixed(2))));
+        applyZoom();
+      }
+    }, { passive: false });
+    viewport.addEventListener("touchend", () => { lbPinch = null; }, { passive: true });
+
     const btnOut = mkBtn("−", () => { zoom = Math.max(0.4, Number((zoom - 0.2).toFixed(2))); applyZoom(); });
     const btnReset = mkBtn("1:1", () => { zoom = 1; applyZoom(); });
     const btnIn = mkBtn("+", () => { zoom = Math.min(3, Number((zoom + 0.2).toFixed(2))); applyZoom(); });
@@ -2171,6 +2278,12 @@
     stage.textContent = "Rendu du diagramme en cours…";
     card.appendChild(stage);
 
+    const touchHint = document.createElement("div");
+    touchHint.className = "diagram-touch-hint";
+    touchHint.textContent = "Glisse ↔ pour parcourir · Appuie sur le diagramme pour zoomer";
+    touchHint.hidden = true;
+    card.appendChild(touchHint);
+
     const sourceBox = document.createElement("pre");
     sourceBox.className = "md-pre mermaid-source";
     sourceBox.hidden = true;
@@ -2237,6 +2350,20 @@
         svgBtn.hidden = false;
         pngBtn.hidden = false;
         drawioBtn.hidden = false;
+        touchHint.hidden = false;
+        let mTapStart = null;
+        stage.addEventListener("touchstart", (e) => {
+          const t = e.touches && e.touches[0];
+          mTapStart = t ? { x: t.clientX, y: t.clientY } : null;
+        }, { passive: true });
+        stage.addEventListener("touchend", (e) => {
+          const t = e.changedTouches && e.changedTouches[0];
+          if (!mTapStart || !t) return;
+          if (Math.hypot(t.clientX - mTapStart.x, t.clientY - mTapStart.y) < 10) {
+            openMermaidLightbox(stage.innerHTML, title);
+          }
+          mTapStart = null;
+        }, { passive: true });
         expandBtn.addEventListener("click", () => openMermaidLightbox(stage.innerHTML, title));
         svgBtn.addEventListener("click", () => {
           const blob = new Blob([stage.innerHTML], { type: "image/svg+xml;charset=utf-8" });

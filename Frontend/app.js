@@ -144,6 +144,51 @@ if (isDesktop() && localStorage.getItem("sidebar_collapsed") === "true") {
   appContainer.classList.add("sidebar-collapsed");
 }
 
+// ===== Ergonomie mobile : clavier virtuel (visualViewport) + gestes swipe tiroir =====
+if (window.visualViewport) {
+  const syncViewportHeight = () => {
+    if (window.innerWidth > 899) {
+      document.documentElement.style.removeProperty("--vvh");
+      return;
+    }
+    const h = Math.round(window.visualViewport.height);
+    if (h > 200) {
+      document.documentElement.style.setProperty("--vvh", `${h}px`);
+    }
+  };
+  window.visualViewport.addEventListener("resize", syncViewportHeight);
+  window.visualViewport.addEventListener("scroll", syncViewportHeight);
+  syncViewportHeight();
+}
+
+(() => {
+  let edgeSwipe = null;
+  document.addEventListener("touchstart", (e) => {
+    if (isDesktop() || !e.touches || e.touches.length !== 1) return;
+    const t = e.touches[0];
+    const sidebarOpen = sidebar.classList.contains("open");
+    if (!sidebarOpen && t.clientX <= 26) {
+      edgeSwipe = { mode: "open", x: t.clientX, y: t.clientY };
+    } else if (sidebarOpen && t.clientX <= 340) {
+      edgeSwipe = { mode: "close", x: t.clientX, y: t.clientY };
+    } else {
+      edgeSwipe = null;
+    }
+  }, { passive: true });
+
+  document.addEventListener("touchend", (e) => {
+    if (!edgeSwipe || !e.changedTouches || !e.changedTouches[0]) return;
+    const t = e.changedTouches[0];
+    const dx = t.clientX - edgeSwipe.x;
+    const dy = Math.abs(t.clientY - edgeSwipe.y);
+    if (dy < 50) {
+      if (edgeSwipe.mode === "open" && dx > 60) openSidebar();
+      if (edgeSwipe.mode === "close" && dx < -55) closeSidebar();
+    }
+    edgeSwipe = null;
+  }, { passive: true });
+})();
+
 // ===== Menu Profil / Paramètres (Photo 2) =====
 function openProfileMenu() {
   closeContextMenu();
