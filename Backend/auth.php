@@ -131,6 +131,7 @@ function user_payload(array $u): array {
         'can_view_monitoring' => Rbac::hasPermission($u, 'monitoring.view_general', $config),
         'is_super_admin'      => $effRole === 'super_admin',
         'capabilities'        => user_role_capabilities($effRole),
+        'preferences'         => sekou_sanitize_user_preferences($u['preferences_json'] ?? []),
     ];
 }
 
@@ -232,6 +233,15 @@ function check_code(int $userId, string $purpose, string $code): bool {
 // ===== Actions =====
 
 switch ($action) {
+
+    case 'save_preferences':
+        require_post();
+        $u = require_active_user();
+        $cleanPrefs = sekou_sanitize_user_preferences($input['preferences'] ?? $input);
+        db()->prepare('UPDATE users SET preferences_json = ?::jsonb WHERE id = ?')
+            ->execute([json_encode($cleanPrefs, JSON_UNESCAPED_UNICODE), (int) $u['id']]);
+        out(['ok' => true, 'preferences' => $cleanPrefs]);
+        break;
 
     case 'me':
         $u = require_active_user();

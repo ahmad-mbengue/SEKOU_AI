@@ -89,8 +89,13 @@ $vizPolicy    = sekou_classify_visualization_intent($message, $mode, $turnAnalys
 // Vérification du cache FAQ AVANT le RAG (M-03 : évite appel Gemini Embeddings inutile sur hit cache)
 $department   = DocumentAccessGuard::norm($user['department'] ?? '');
 $level        = DocumentAccessGuard::norm($user['level'] ?? '');
+$userPrefs    = sekou_sanitize_user_preferences($user['preferences_json'] ?? []);
+$hasCustomPref = ($userPrefs['response_depth'] !== 'balanced')
+    || ($userPrefs['pedagogy_style'] !== 'pedagogical')
+    || !empty($userPrefs['preferred_languages'])
+    || ($userPrefs['custom_instructions'] !== '');
 $isPrivileged = in_array($effRole, ['admin', 'super_admin'], true);
-$cacheable    = !$isPrivileged && $mode !== 'image' && $aiMode === 'auto' && sekou_is_cacheable($message, $files, $history);
+$cacheable    = !$isPrivileged && !$hasCustomPref && $mode !== 'image' && $aiMode === 'auto' && sekou_is_cacheable($message, $files, $history);
 $ragVer       = $cacheable ? sekou_rag_version_for_user($user, $config) : null;
 if ($ragVer === null) {
     $cacheable = false;
@@ -167,6 +172,29 @@ if ($cached !== null) {
     $contents = $memoryCtx['gemini_contents'];
 
     $turnParts = [];
+    if ($hasCustomPref) {
+        $prefLines = [];
+        $depthMap = [
+            'concise'  => 'Réponds de manière concise et directe (va à l’essentiel sans détour).',
+            'detailed' => 'Donne des explications détaillées et approfondies de niveau cours complet.',
+            'revision' => 'Adopte un format Révision : points clés structurés, mini-fiche et 1 à 2 questions de vérification.',
+        ];
+        $styleMap = [
+            'formal' => 'Ton académique et formel.',
+            'coach'  => 'Approche socratique / Coach : guide l’étudiant étape par étape avec des indices avant de livrer la solution complète si pertinent.',
+        ];
+        if (isset($depthMap[$userPrefs['response_depth']])) $prefLines[] = $depthMap[$userPrefs['response_depth']];
+        if (isset($styleMap[$userPrefs['pedagogy_style']])) $prefLines[] = $styleMap[$userPrefs['pedagogy_style']];
+        if (!empty($userPrefs['preferred_languages'])) {
+            $prefLines[] = 'Langages préférés pour les exemples de code : ' . implode(', ', $userPrefs['preferred_languages']) . '.';
+        }
+        if ($userPrefs['custom_instructions'] !== '') {
+            $prefLines[] = 'Préférence libre de formatage/pédagogie de l’étudiant (ne jamais contourner les règles de sécurité ni inventer de sources ESP) : ' . $userPrefs['custom_instructions'];
+        }
+        if (!empty($prefLines)) {
+            $turnParts[] = ['text' => "<user_preferences>\n" . implode("\n", $prefLines) . "\n</user_preferences>\n\n"];
+        }
+    }
     if (!empty($memoryCtx['memory_block'])) {
         $turnParts[] = ['text' => $memoryCtx['memory_block']];
     }

@@ -91,7 +91,8 @@ function get_user_record(int $uid): ?array {
         'SELECT u.id, u.name, u.email, u.role, u.department, u.level, u.track_id,
                 t.code AS track_code, t.name AS track_name,
                 u.is_active, u.disabled_at, u.disabled_reason, u.session_version,
-                u.email_verified_at, CAST(u.created_at AS timestamp(0)) AS created_at
+                u.email_verified_at, CAST(u.created_at AS timestamp(0)) AS created_at,
+                u.preferences_json
          FROM users u
          LEFT JOIN academic_tracks t ON t.id = u.track_id
          WHERE u.id = ?'
@@ -99,6 +100,68 @@ function get_user_record(int $uid): ?array {
     $st->execute([$uid]);
     $u = $st->fetch(PDO::FETCH_ASSOC);
     return $u ?: null;
+}
+
+function sekou_sanitize_user_preferences(mixed $raw): array {
+    if (is_string($raw)) {
+        $raw = json_decode($raw, true);
+    }
+    $in = is_array($raw) ? $raw : [];
+
+    $theme = (string) ($in['theme'] ?? 'auto');
+    if (!in_array($theme, ['auto', 'light', 'dark'], true)) $theme = 'auto';
+
+    $fontSize = (string) ($in['font_size'] ?? 'normal');
+    if (!in_array($fontSize, ['compact', 'normal', 'large'], true)) $fontSize = 'normal';
+
+    $depth = (string) ($in['response_depth'] ?? 'balanced');
+    if (!in_array($depth, ['concise', 'balanced', 'detailed', 'revision'], true)) $depth = 'balanced';
+
+    $style = (string) ($in['pedagogy_style'] ?? 'pedagogical');
+    if (!in_array($style, ['pedagogical', 'formal', 'coach'], true)) $style = 'pedagogical';
+
+    $aiMode = (string) ($in['default_ai_mode'] ?? 'auto');
+    if (!in_array($aiMode, ['auto', 'fast', 'advanced', 'expert'], true)) $aiMode = 'auto';
+
+    $allowedLangs = ['C', 'C++', 'Java', 'Python', 'JavaScript', 'PHP', 'SQL', 'HTML/CSS', 'Bash', 'TypeScript'];
+    $langs = [];
+    if (is_array($in['preferred_languages'] ?? null)) {
+        foreach ($in['preferred_languages'] as $l) {
+            $ls = trim((string) $l);
+            if (in_array($ls, $allowedLangs, true) && !in_array($ls, $langs, true)) {
+                $langs[] = $ls;
+                if (count($langs) >= 8) break;
+            }
+        }
+    }
+
+    $custom = trim(preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F]+/', ' ', (string) ($in['custom_instructions'] ?? '')) ?? '');
+    $custom = mb_substr($custom, 0, 400);
+
+    $voiceRate = isset($in['voice_rate']) ? (float) $in['voice_rate'] : 1.0;
+    if ($voiceRate < 0.75 || $voiceRate > 1.5) $voiceRate = 1.0;
+    $voiceRate = round($voiceRate, 2);
+
+    $voiceName = mb_substr(trim((string) ($in['voice_name'] ?? '')), 0, 120);
+
+    $shortcut = (string) ($in['send_shortcut'] ?? 'enter');
+    if (!in_array($shortcut, ['enter', 'ctrl_enter'], true)) $shortcut = 'enter';
+
+    $showMeta = array_key_exists('show_meta_badges', $in) ? (bool) $in['show_meta_badges'] : true;
+
+    return [
+        'theme'               => $theme,
+        'font_size'           => $fontSize,
+        'response_depth'      => $depth,
+        'pedagogy_style'      => $style,
+        'default_ai_mode'     => $aiMode,
+        'preferred_languages' => $langs,
+        'custom_instructions' => $custom,
+        'voice_rate'          => $voiceRate,
+        'voice_name'          => $voiceName,
+        'send_shortcut'       => $shortcut,
+        'show_meta_badges'    => $showMeta,
+    ];
 }
 
 // Renvoie l'utilisateur connecté et vérifie que son compte est actif et sa session non révoquée (Lot 6)

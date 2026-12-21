@@ -167,9 +167,173 @@ document.getElementById("menu-upgrade")?.addEventListener("click", () => {
   showToast("Vous disposez déjà de l'offre Sekou ESP illimitée !");
 });
 
-document.getElementById("menu-customize")?.addEventListener("click", () => {
+// ===== Préférences & Personnalisation utilisateur =====
+const DEFAULT_PREFS = {
+  theme: "auto",
+  font_size: "normal",
+  response_depth: "balanced",
+  pedagogy_style: "pedagogical",
+  default_ai_mode: "auto",
+  preferred_languages: [],
+  custom_instructions: "",
+  voice_rate: 1,
+  voice_name: "",
+  send_shortcut: "enter",
+  show_meta_badges: true,
+};
+
+let userPrefs = (() => {
+  try {
+    const saved = JSON.parse(localStorage.getItem("sekou_prefs") || "{}");
+    return { ...DEFAULT_PREFS, ...(saved && typeof saved === "object" ? saved : {}) };
+  } catch {
+    return { ...DEFAULT_PREFS };
+  }
+})();
+
+function applyUserPreferences(prefs, syncAiSelect = false) {
+  userPrefs = { ...DEFAULT_PREFS, ...(prefs || {}) };
+  try { localStorage.setItem("sekou_prefs", JSON.stringify(userPrefs)); } catch {}
+
+  const root = document.documentElement;
+  if (userPrefs.theme === "light" || userPrefs.theme === "dark") {
+    root.dataset.theme = userPrefs.theme;
+  } else {
+    delete root.dataset.theme;
+  }
+  if (userPrefs.font_size === "compact" || userPrefs.font_size === "large") {
+    root.dataset.fontSize = userPrefs.font_size;
+  } else {
+    delete root.dataset.fontSize;
+  }
+  if (syncAiSelect) {
+    const aiSel = document.getElementById("ai-mode-select");
+    if (aiSel && ["auto", "fast", "advanced", "expert"].includes(userPrefs.default_ai_mode)) {
+      aiSel.value = userPrefs.default_ai_mode;
+    }
+  }
+}
+applyUserPreferences(userPrefs, true);
+
+const customizeModal = document.getElementById("customize-modal");
+const closeCustomizeBtn = document.getElementById("close-customize-btn");
+const customizeForm = document.getElementById("customize-form");
+
+function populateFrenchVoices() {
+  const sel = document.getElementById("pref-voice-name");
+  if (!sel || !("speechSynthesis" in window)) return;
+  const voices = (speechSynthesis.getVoices() || []).filter((v) => /^fr/i.test(v.lang || ""));
+  const current = userPrefs.voice_name || "";
+  sel.textContent = "";
+  const defOpt = document.createElement("option");
+  defOpt.value = "";
+  defOpt.textContent = "Voix par défaut du navigateur";
+  sel.appendChild(defOpt);
+  voices.forEach((v) => {
+    const opt = document.createElement("option");
+    opt.value = v.name;
+    opt.textContent = `${v.name} (${v.lang})`;
+    if (v.name === current) opt.selected = true;
+    sel.appendChild(opt);
+  });
+}
+if ("speechSynthesis" in window) {
+  speechSynthesis.onvoiceschanged = populateFrenchVoices;
+}
+
+function hydrateCustomizeForm() {
+  populateFrenchVoices();
+  const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = String(v); };
+  setVal("pref-theme", userPrefs.theme);
+  setVal("pref-font-size", userPrefs.font_size);
+  setVal("pref-depth", userPrefs.response_depth);
+  setVal("pref-style", userPrefs.pedagogy_style);
+  setVal("pref-ai-mode", userPrefs.default_ai_mode);
+  setVal("pref-custom", userPrefs.custom_instructions || "");
+  setVal("pref-voice-rate", String(userPrefs.voice_rate || 1));
+  setVal("pref-voice-name", userPrefs.voice_name || "");
+  setVal("pref-send-shortcut", userPrefs.send_shortcut);
+  const showMetaEl = document.getElementById("pref-show-meta");
+  if (showMetaEl) showMetaEl.checked = userPrefs.show_meta_badges !== false;
+
+  const cnt = document.getElementById("pref-custom-count");
+  if (cnt) cnt.textContent = String((userPrefs.custom_instructions || "").length);
+
+  const selectedLangs = Array.isArray(userPrefs.preferred_languages) ? userPrefs.preferred_languages : [];
+  document.querySelectorAll("#pref-langs-chips .pref-chip").forEach((chip) => {
+    chip.classList.toggle("selected", selectedLangs.includes(chip.dataset.lang));
+  });
+}
+
+document.querySelectorAll("#pref-langs-chips .pref-chip").forEach((chip) => {
+  chip.addEventListener("click", () => chip.classList.toggle("selected"));
+});
+
+document.getElementById("pref-custom")?.addEventListener("input", (e) => {
+  const cnt = document.getElementById("pref-custom-count");
+  if (cnt) cnt.textContent = String((e.target.value || "").length);
+});
+
+function openCustomizeModal() {
+  if (!customizeModal) return;
   closeProfileMenu();
-  showToast("Personnalisation de l'assistant bientôt disponible.");
+  hydrateCustomizeForm();
+  customizeModal.hidden = false;
+}
+function closeCustomizeModal() {
+  if (customizeModal) customizeModal.hidden = true;
+}
+
+closeCustomizeBtn?.addEventListener("click", closeCustomizeModal);
+customizeModal?.addEventListener("click", (e) => {
+  if (e.target === customizeModal) closeCustomizeModal();
+});
+
+document.getElementById("menu-customize")?.addEventListener("click", openCustomizeModal);
+
+document.getElementById("pref-reset-btn")?.addEventListener("click", async () => {
+  applyUserPreferences(DEFAULT_PREFS, true);
+  hydrateCustomizeForm();
+  try {
+    await postJson("/auth.php?action=save_preferences", { preferences: DEFAULT_PREFS });
+  } catch {}
+  showToast("Préférences réinitialisées.");
+});
+
+customizeForm?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const saveBtn = document.getElementById("pref-save-btn");
+  const selectedLangs = Array.from(document.querySelectorAll("#pref-langs-chips .pref-chip.selected"))
+    .map((c) => c.dataset.lang)
+    .filter(Boolean);
+  const nextPrefs = {
+    theme: document.getElementById("pref-theme")?.value || "auto",
+    font_size: document.getElementById("pref-font-size")?.value || "normal",
+    response_depth: document.getElementById("pref-depth")?.value || "balanced",
+    pedagogy_style: document.getElementById("pref-style")?.value || "pedagogical",
+    default_ai_mode: document.getElementById("pref-ai-mode")?.value || "auto",
+    preferred_languages: selectedLangs,
+    custom_instructions: (document.getElementById("pref-custom")?.value || "").trim().slice(0, 400),
+    voice_rate: parseFloat(document.getElementById("pref-voice-rate")?.value || "1") || 1,
+    voice_name: document.getElementById("pref-voice-name")?.value || "",
+    send_shortcut: document.getElementById("pref-send-shortcut")?.value || "enter",
+    show_meta_badges: Boolean(document.getElementById("pref-show-meta")?.checked),
+  };
+  applyUserPreferences(nextPrefs, true);
+  if (saveBtn) saveBtn.disabled = true;
+  try {
+    const r = await postJson("/auth.php?action=save_preferences", { preferences: nextPrefs });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || "Erreur d'enregistrement.");
+    if (d.preferences) applyUserPreferences(d.preferences, true);
+    if (user) user.preferences = userPrefs;
+    showToast("Personnalisation enregistrée !");
+    closeCustomizeModal();
+  } catch (err) {
+    showToast("Erreur : " + err.message);
+  } finally {
+    if (saveBtn) saveBtn.disabled = false;
+  }
 });
 
 const profileModal = document.getElementById("profile-modal");
@@ -1077,6 +1241,11 @@ function speak(t, done) {
   const u = new SpeechSynthesisUtterance(cleanText);
   currentUtterance = u;
   u.lang = "fr-FR";
+  u.rate = Math.min(1.5, Math.max(0.75, Number(userPrefs?.voice_rate || 1)));
+  if (userPrefs?.voice_name) {
+    const matchedVoice = (speechSynthesis.getVoices() || []).find((v) => v.name === userPrefs.voice_name);
+    if (matchedVoice) u.voice = matchedVoice;
+  }
   u.onend = u.onerror = () => {
     currentUtterance = null;
     if (done) done();
@@ -1224,6 +1393,9 @@ async function init() {
   avatar.textContent = shown.charAt(0);
   popoverName.textContent = shown;
   popoverAvatar.textContent = shown.charAt(0);
+  if (user.preferences) {
+    applyUserPreferences(user.preferences, true);
+  }
   const roleLabel = roleDisplayLabel(user);
   const deptLabel = `${user.department || "Génie Informatique"} · ${user.level || "2A"}`;
   if (userRoleEl) userRoleEl.textContent = `${roleLabel} · ${deptLabel}`;
@@ -1435,7 +1607,7 @@ async function send(message = "") {
       renderGeneratedFiles(wait, data.generated_files);
     }
 
-    if ((Array.isArray(data.sources) && data.sources.length > 0) || data.meta?.cached) {
+    if (userPrefs.show_meta_badges !== false && ((Array.isArray(data.sources) && data.sources.length > 0) || data.meta?.cached)) {
       const srcBox = document.createElement("div");
       srcBox.className = "msg-sources";
       if (Array.isArray(data.sources) && data.sources.length > 0) {
@@ -1462,7 +1634,7 @@ async function send(message = "") {
         srcBox.appendChild(noticePill);
       }
       wait.appendChild(srcBox);
-    } else if (data.meta?.routing_notice) {
+    } else if (userPrefs.show_meta_badges !== false && data.meta?.routing_notice) {
       const srcBox = document.createElement("div");
       srcBox.className = "msg-sources";
       const noticePill = document.createElement("span");
@@ -1622,7 +1794,10 @@ form.addEventListener("submit", (e) => {
 });
 
 text.addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+  if (e.key !== "Enter" || e.isComposing) return;
+  const ctrlMode = userPrefs?.send_shortcut === "ctrl_enter";
+  const shouldSend = ctrlMode ? (e.ctrlKey || e.metaKey) : (!e.shiftKey && !e.ctrlKey && !e.metaKey);
+  if (shouldSend) {
     e.preventDefault();
     if (!busy) form.requestSubmit();
   }

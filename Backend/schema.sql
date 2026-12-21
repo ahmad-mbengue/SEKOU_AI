@@ -50,6 +50,10 @@ BEGIN
                 WHERE table_schema = current_schema() AND table_name = 'users' AND column_name = 'track_id') THEN
         ALTER TABLE users ADD COLUMN track_id BIGINT NULL;
     END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+                WHERE table_schema = current_schema() AND table_name = 'users' AND column_name = 'preferences_json') THEN
+        ALTER TABLE users ADD COLUMN preferences_json JSONB NOT NULL DEFAULT '{}'::jsonb;
+    END IF;
 END $$;
 
 -- Codes à 6 chiffres envoyés par email (vérification d'adresse et mot de passe oublié)
