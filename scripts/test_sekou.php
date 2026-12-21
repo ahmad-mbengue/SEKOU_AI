@@ -680,5 +680,37 @@ assert_true(
     'Classification visualisation : topologie Cisco OSPF route vers [[SEKOU_NETWORK]]'
 );
 
+$plLogiProc = PluginRegistry::runEnabledPlugins(
+    null,
+    ['id' => 1, 'preferences_json' => ['enabled_plugins' => ['digital_circuit' => true]]],
+    'Fais-moi le logigramme de ce document de procédure d’inscription',
+    ['document_text' => 'Procédure d’inscription : 1. Déposer le dossier. 2. Vérification par la scolarité. Si complet, valider.']
+);
+$logiProcIds = array_map(static fn($p) => $p['id'], $plLogiProc['used_plugins']);
+assert_true(
+    !in_array('digital_circuit', $logiProcIds, true),
+    'Désambiguïsation logigramme : un document de procédure ne force PAS le plugin Électronique Numérique'
+);
+
+$plLogiElec = PluginRegistry::runEnabledPlugins(
+    null,
+    ['id' => 1, 'preferences_json' => ['enabled_plugins' => ['digital_circuit' => true]]],
+    'Fais-moi le logigramme de l’exercice 1 de ce document',
+    ['document_text' => 'Exercice 1 : À partir de la table de vérité ci-dessous et du tableau de Karnaugh, simplifier S et tracer le circuit avec des portes NAND.']
+);
+$logiElecIds = array_map(static fn($p) => $p['id'], $plLogiElec['used_plugins']);
+assert_true(
+    in_array('digital_circuit', $logiElecIds, true),
+    'Désambiguïsation logigramme : un document avec table de vérité/Karnaugh déclenche automatiquement Électronique Numérique'
+);
+
+$vizLogiAmbig = sekou_classify_visualization_intent('Fais le logigramme de ce document', 'chat', [], '');
+assert_true(
+    $vizLogiAmbig['intent'] === 'diagram'
+        && strpos($vizLogiAmbig['directive'], '[[SEKOU_CIRCUIT]]') !== false
+        && strpos($vizLogiAmbig['directive'], 'flowchart TD') !== false,
+    'Classification logigramme sur document : directive bi-modale (électronique [[SEKOU_CIRCUIT]] OU processus Mermaid ISO 5807)'
+);
+
 echo "\nRésultat : $passed réussi(s), $failed échoué(s).\n";
 exit($failed > 0 ? 1 : 0);

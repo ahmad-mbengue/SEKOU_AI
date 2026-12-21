@@ -20,12 +20,12 @@ final class DigitalCircuitPlugin implements SekouPluginInterface {
     }
 
     public function shouldTrigger(string $message, array $context = []): bool {
-        $digitalRegex = '/\b(?:bascule(?:s)?|flip[- ]?flop|d_ff|jk_ff|t_ff|sr_ff|rs_ff|registre\s+[àa]\s+d[eé]calage|compteur(?:\s+(?:binaire|synchrone|asynchrone|johnson|en\s+anneau|modulo|d[eé]cimal|bcd))?|d[eé]compteur|porte(?:s)?\s+(?:logique(?:s)?|and|nand|or|nor|xor|xnor|not|et|ou|non)|branchement(?:s)?|logigramme|circuit\s+(?:logique|num[eé]rique|s[eé]quentiel|combinatoire)|dcd_hex|7\s*segments?|additionneur|multiplexeur|d[eé]codeur|multisim|sekou_circuit)\b/iu';
+        $digitalRegex = '/\b(?:bascule(?:s)?|flip[- ]?flop|d_ff|jk_ff|t_ff|sr_ff|rs_ff|registre\s+[àa]\s+d[eé]calage|compteur(?:\s+(?:binaire|synchrone|asynchrone|johnson|en\s+anneau|modulo|d[eé]cimal|bcd))?|d[eé]compteur|porte(?:s)?\s+(?:logique(?:s)?|and|nand|or|nor|xor|xnor|not|et|ou|non)|branchement(?:s)?|circuit\s+(?:logique|num[eé]rique|s[eé]quentiel|combinatoire)|table\s+de\s+v[eé]rit[eé]|karnaugh|alg[eè]bre\s+de\s+boole|[eé]quation(?:s)?\s+(?:logique(?:s)?|bool[eé]enne(?:s)?)|dcd_hex|7\s*segments?|additionneur|multiplexeur|d[eé]codeur|multisim|sekou_circuit)\b/iu';
         if (preg_match($digitalRegex, $message) === 1) {
             return true;
         }
 
-        // Suivi conversationnel ("Refais le schema", "Corrige le schéma", "Dessine le montage", etc.)
+        // Suivi conversationnel ou document joint d'électronique numérique ("Refais le schema", "Fais le logigramme de ce TD", etc.)
         if (preg_match('/\b(?:sch[eé]ma|branchement|circuit|logigramme|montage|diagramme|refais|recommence|corrige|affiche|dessine|am[eé]liore)\b/iu', $message) === 1) {
             $ctxParts = [];
             if (!empty($context['active_topic']) && is_string($context['active_topic'])) {
@@ -33,6 +33,9 @@ final class DigitalCircuitPlugin implements SekouPluginInterface {
             }
             if (!empty($context['rag_query']) && is_string($context['rag_query'])) {
                 $ctxParts[] = $context['rag_query'];
+            }
+            if (!empty($context['document_text']) && is_string($context['document_text'])) {
+                $ctxParts[] = mb_substr($context['document_text'], 0, 2500);
             }
             if (!empty($context['history']) && is_array($context['history'])) {
                 foreach (array_slice($context['history'], -4) as $h) {
@@ -67,6 +70,10 @@ final class DigitalCircuitPlugin implements SekouPluginInterface {
             . "    {\"from\":\"U1.Q\",\"to\":\"X1.IN\"}\n"
             . "  ]\n"
             . "}\n"
+            . "[[/SEKOU_CIRCUIT]]\n"
+            . "Exemple 2 (logigramme combinatoire S = (~A · B) + C) :\n"
+            . "[[SEKOU_CIRCUIT]]\n"
+            . "{\"title\":\"Logigramme combinatoire S = (~A · B) + C\",\"components\":[{\"id\":\"A\",\"type\":\"INPUT\",\"label\":\"A\",\"x\":1,\"y\":1},{\"id\":\"B\",\"type\":\"INPUT\",\"label\":\"B\",\"x\":1,\"y\":2},{\"id\":\"C\",\"type\":\"INPUT\",\"label\":\"C\",\"x\":1,\"y\":3},{\"id\":\"N1\",\"type\":\"NOT\",\"x\":2,\"y\":1},{\"id\":\"G1\",\"type\":\"AND\",\"x\":3,\"y\":1},{\"id\":\"G2\",\"type\":\"OR\",\"x\":4,\"y\":2},{\"id\":\"S\",\"type\":\"PROBE\",\"label\":\"S\",\"active\":true,\"x\":5,\"y\":2}],\"wires\":[{\"from\":\"A.OUT\",\"to\":\"N1.A\"},{\"from\":\"N1.Y\",\"to\":\"G1.A\"},{\"from\":\"B.OUT\",\"to\":\"G1.B\"},{\"from\":\"G1.Y\",\"to\":\"G2.A\"},{\"from\":\"C.OUT\",\"to\":\"G2.B\"},{\"from\":\"G2.Y\",\"to\":\"S.IN\"}]}\n"
             . "[[/SEKOU_CIRCUIT]]\n"
             . "Composants officiels supportés et leurs broches exactes :\n"
             . "- Bascules : `D_FF` (broches: `D`, `CLK`, `SET`, `RESET`, `Q`, `~Q`), `JK_FF` (`J`, `CLK`, `K`, `SET`, `RESET`, `Q`, `~Q`), `T_FF` (`T`, `CLK`, `SET`, `RESET`, `Q`, `~Q`), `SR_FF` ou `RS_FF` (`S`, `R`, `CLK` optionnel, `Q`, `~Q`).\n"

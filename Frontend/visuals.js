@@ -3128,6 +3128,20 @@
     const bottomWireAllowance = Math.max(96, Math.min(180, wires.length * 7 + 58));
     const svgH = Math.max(320, padTop + (maxGy - minGy) * rowStep + bottomWireAllowance);
 
+    // Pré-calcul des coordonnées + détection des sondes horizontales (logigrammes combinatoires avec sortie S à droite)
+    for (const c of compList) {
+      c.cx = gridToX(c.gx);
+      c.cy = gridToY(c.gy);
+      c.probeSide = "down";
+    }
+    for (const w of wires) {
+      const fc = comps.get(w.fromId);
+      const tc = comps.get(w.toId);
+      if (fc && tc && tc.type === "PROBE" && fc.cx < tc.cx - 40 && Math.abs(fc.cy - tc.cy) <= 60) {
+        tc.probeSide = "left";
+      }
+    }
+
     // 2. Calcul exact des coordonnées de broches + rendu des symboles Multisim/IEEE
     const compSvg = [];
     const ink = "#111827";
@@ -3135,10 +3149,8 @@
     const sans = "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
 
     for (const c of compList) {
-      const cx = gridToX(c.gx);
-      const cy = gridToY(c.gy);
-      c.cx = cx;
-      c.cy = cy;
+      const cx = c.cx;
+      const cy = c.cy;
 
       if (["D_FF", "JK_FF", "T_FF", "SR_FF"].includes(c.type)) {
         const isSR = c.type === "SR_FF";
@@ -3266,13 +3278,15 @@
         compSvg.push(`<text x="${cx}" y="${cy - 17}" text-anchor="middle" font-family="${sans}" font-size="11.5" font-weight="700" fill="${ink}">${escapeXmlAttr(c.id)}</text>`);
         compSvg.push(`<text x="${cx}" y="${cy + 26}" text-anchor="middle" font-family="${sans}" font-size="11" font-weight="600" fill="#334155">${escapeXmlAttr(c.label || "1 Hz")}</text>`);
       } else if (c.type === "PROBE") {
+        const isLeftPin = c.probeSide === "left";
         c.bbox = { x0: cx - 14, y0: cy - 14, x1: cx + 14, y1: cy + 14 };
-        c.pins.IN = { x: cx, y: cy + 26, dir: "down" };
+        c.pins.IN = isLeftPin ? { x: cx - 26, y: cy, dir: "left" } : { x: cx, y: cy + 26, dir: "down" };
         if (c.active) {
-          // Rayons lumineux rouges style sonde allumée Multisim (X1)
+          // Rayons lumineux rouges style sonde allumée Multisim (X1 / S)
+          const skipDeg = isLeftPin ? 180 : 90;
           const rays = [0, 45, 90, 135, 180, 225, 270, 315];
           rays.forEach((deg) => {
-            if (deg === 90) return; // bas réservé à la broche
+            if (deg === skipDeg) return;
             const rad = (deg * Math.PI) / 180;
             const r1 = 12, r2 = 19;
             compSvg.push(`<line x1="${(cx + Math.cos(rad) * r1).toFixed(1)}" y1="${(cy + Math.sin(rad) * r1).toFixed(1)}" x2="${(cx + Math.cos(rad) * r2).toFixed(1)}" y2="${(cy + Math.sin(rad) * r2).toFixed(1)}" stroke="#ef4444" stroke-width="1.4" stroke-linecap="round" />`);
@@ -3281,9 +3295,13 @@
         } else {
           compSvg.push(`<circle cx="${cx}" cy="${cy}" r="10" fill="#ffffff" stroke="${ink}" stroke-width="1.5" />`);
         }
-        compSvg.push(`<line x1="${cx}" y1="${cy + 10}" x2="${cx}" y2="${cy + 26}" stroke="${ink}" stroke-width="1.4" />`);
-        compSvg.push(`<text x="${cx - 4}" y="${cy - 17}" text-anchor="middle" font-family="${sans}" font-size="12" font-weight="700" fill="${ink}">${escapeXmlAttr(c.id)}</text>`);
-        if (c.label) {
+        if (isLeftPin) {
+          compSvg.push(`<line x1="${cx - 26}" y1="${cy}" x2="${cx - 10}" y2="${cy}" stroke="${ink}" stroke-width="1.4" />`);
+        } else {
+          compSvg.push(`<line x1="${cx}" y1="${cy + 10}" x2="${cx}" y2="${cy + 26}" stroke="${ink}" stroke-width="1.4" />`);
+        }
+        compSvg.push(`<text x="${cx}" y="${cy - 17}" text-anchor="middle" font-family="${sans}" font-size="12" font-weight="700" fill="${ink}">${escapeXmlAttr(c.id)}</text>`);
+        if (c.label && c.label !== c.id) {
           compSvg.push(`<text x="${cx + 16}" y="${cy + 4}" font-family="${sans}" font-size="11" font-weight="600" fill="#334155">${escapeXmlAttr(c.label)}</text>`);
         }
       } else if (c.type === "DCD_HEX") {
@@ -3301,13 +3319,15 @@
         compSvg.push(`<text x="${cx}" y="${y0 - 8}" text-anchor="middle" font-family="${sans}" font-size="12" font-weight="700" fill="${ink}">${escapeXmlAttr(c.id)}</text>`);
         compSvg.push(`<text x="${x0 + w + 6}" y="${cy + 4}" font-family="${mono}" font-size="11" font-weight="600" fill="#334155">DCD_HEX</text>`);
       } else {
-        // VCC / GND / INPUT
-        c.bbox = { x0: cx - 20, y0: cy - 12, x1: cx + 20, y1: cy + 12 };
-        c.pins.OUT = { x: cx + 30, y: cy, dir: "right" };
+        // VCC / GND / INPUT (largeur dynamique pour ne jamais tronquer un nom d'entrée)
         const txt = c.type === "VCC" ? (c.label || "+5V (1)") : (c.type === "GND" ? (c.label || "GND (0)") : (c.label || c.id));
-        compSvg.push(`<rect x="${cx - 22}" y="${cy - 12}" width="44" height="24" rx="5" fill="#f8fafc" stroke="${ink}" stroke-width="1.4" />`);
+        const bw = Math.max(44, Math.min(96, txt.length * 7.2 + 18));
+        const half = bw / 2;
+        c.bbox = { x0: cx - half, y0: cy - 12, x1: cx + half, y1: cy + 12 };
+        c.pins.OUT = { x: cx + half + 10, y: cy, dir: "right" };
+        compSvg.push(`<rect x="${(cx - half).toFixed(1)}" y="${cy - 12}" width="${bw.toFixed(1)}" height="24" rx="5" fill="#f8fafc" stroke="${ink}" stroke-width="1.4" />`);
         compSvg.push(`<text x="${cx}" y="${cy + 4}" text-anchor="middle" font-family="${mono}" font-size="10.5" font-weight="700" fill="${ink}">${escapeXmlAttr(txt)}</text>`);
-        compSvg.push(`<line x1="${cx + 22}" y1="${cy}" x2="${cx + 30}" y2="${cy}" stroke="${ink}" stroke-width="1.4" />`);
+        compSvg.push(`<line x1="${(cx + half).toFixed(1)}" y1="${cy}" x2="${(cx + half + 10).toFixed(1)}" y2="${cy}" stroke="${ink}" stroke-width="1.4" />`);
       }
     }
 
@@ -3410,7 +3430,8 @@
       });
     }
 
-    // 3B. Autres connexions (étage-à-étage, sondes, boucles de rétroaction, bus DCD_HEX)
+    // 3B. Autres connexions (étage-à-étage, sondes, logigrammes combinatoires, boucles de rétroaction, bus DCD_HEX)
+    const colLaneCounter = new Map();
     for (const w of otherWires) {
       const fc = comps.get(w.fromId);
       const tc = comps.get(w.toId);
@@ -3421,8 +3442,17 @@
       recordPoint(p1.x, p1.y);
       recordPoint(p2.x, p2.y);
 
-      // Cas 1 : sonde PROBE juste au-dessus d'une sortie Q / Y
+      // Cas 1 : sonde PROBE (horizontale à droite d'une porte OU verticale au-dessus d'une bascule)
       if (tc.type === "PROBE") {
+        if (tc.probeSide === "left" && p2.x > p1.x + 2) {
+          if (Math.abs(p1.y - p2.y) <= 2) {
+            drawPoly([[p1.x, p1.y], [p2.x, p2.y]]);
+          } else {
+            const midX = (p1.x + p2.x) / 2;
+            drawPoly([[p1.x, p1.y], [midX, p1.y], [midX, p2.y], [p2.x, p2.y]]);
+          }
+          continue;
+        }
         const tapX = p1.x + 12;
         if (Math.abs(p2.x - tapX) < 60) {
           drawPoly([[p1.x, p1.y], [p2.x, p1.y], [p2.x, p2.y]]);
@@ -3451,15 +3481,36 @@
         continue;
       }
 
-      // Cas 4 : connexion directe gauche -> droite dans des colonnes voisines
-      if (p2.x > p1.x + 4 && Math.abs(tc.gx - fc.gx) <= 1.2 && Math.abs(tc.gy - fc.gy) <= 0.6) {
+      // Cas 4 : connexion directe gauche -> droite entre colonnes voisines (même multi-lignes pour logigrammes combinatoires !)
+      if (p2.x > p1.x + 4 && Math.abs(tc.gx - fc.gx) <= 1.25) {
         if (Math.abs(p1.y - p2.y) <= 2) {
           drawPoly([[p1.x, p1.y], [p2.x, p2.y]]);
         } else {
-          const midX = (p1.x + p2.x) / 2;
+          const colKey = `${Math.round(fc.gx)}->${Math.round(tc.gx)}`;
+          const idx = colLaneCounter.get(colKey) || 0;
+          colLaneCounter.set(colKey, idx + 1);
+          const span = Math.max(12, p2.x - p1.x);
+          const offset = ((idx % 5) - 2) * Math.min(7, span / 8);
+          const midX = Math.max(p1.x + 8, Math.min(p2.x - 8, (p1.x + p2.x) / 2 + offset));
           drawPoly([[p1.x, p1.y], [midX, p1.y], [midX, p2.y], [p2.x, p2.y]]);
         }
         continue;
+      }
+
+      // Cas 4-bis : logigramme combinatoire sans obstacle sur la ligne directe gauche -> droite sautant 1+ colonne
+      if (p2.x > p1.x + 4) {
+        const minY = Math.min(p1.y, p2.y) - 22;
+        const maxY = Math.max(p1.y, p2.y) + 22;
+        const blocked = compList.some((o) => o.id !== fc.id && o.id !== tc.id && o.bbox
+          && o.cx > p1.x + 12 && o.cx < p2.x - 12 && o.cy >= minY && o.cy <= maxY);
+        if (!blocked) {
+          const colKey = `skip-${Math.round(tc.gx)}`;
+          const idx = colLaneCounter.get(colKey) || 0;
+          colLaneCounter.set(colKey, idx + 1);
+          const turnX = Math.max(p1.x + 14, p2.x - 24 - (idx % 4) * 8);
+          drawPoly([[p1.x, p1.y], [turnX, p1.y], [turnX, p2.y], [p2.x, p2.y]]);
+          continue;
+        }
       }
 
       // Cas 5 : boucle de rétroaction droite -> gauche (ex: U4.Q -> U5.A) via couloir supérieur ou inférieur dégagé

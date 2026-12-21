@@ -709,6 +709,33 @@ assertTrue(
     ptAutoSvg.includes("pt-router") && ptAutoSvg.includes("pt-switch") && ptAutoSvg.includes("pt-pc") && ptAutoSvg.includes("#dc2626"),
     "Cisco Packet Tracer : format alternatif nodes/connections sans x/y auto-placé + détection câble Série S0/0/0"
   );
+
+  // 13. Logigramme combinatoire (INPUT A/B/C -> NOT -> AND -> OR -> PROBE horizontale S)
+  const combSvg = sandbox.SekouVisuals.renderDigitalCircuitSvg({
+    title: "Logigramme combinatoire S = (~A.B) + C",
+    components: [
+      { id: "A", type: "INPUT", label: "A", x: 1, y: 1 },
+      { id: "B", type: "INPUT", label: "B", x: 1, y: 2 },
+      { id: "C", type: "INPUT", label: "C", x: 1, y: 3 },
+      { id: "N1", type: "NOT", x: 2, y: 1 },
+      { id: "G1", type: "AND", x: 3, y: 1 },
+      { id: "G2", type: "OR", x: 4, y: 2 },
+      { id: "S", type: "PROBE", label: "S", active: true, x: 5, y: 2 },
+    ],
+    wires: [
+      { from: "A.OUT", to: "N1.A" },
+      { from: "N1.Y", to: "G1.A" },
+      { from: "B.OUT", to: "G1.B" },
+      { from: "G1.Y", to: "G2.A" },
+      { from: "C.OUT", to: "G2.B" },
+      { from: "G2.Y", to: "S.IN" },
+    ],
+  });
+  const combWires = (combSvg.match(/stroke="#dc2626"/g) || []).length;
+  assertTrue(
+    combSvg.includes("NOT") && combSvg.includes("AND2") && combSvg.includes("OR2") && combWires >= 6,
+    `Logigramme combinatoire (INPUT + NOT + AND + OR + PROBE horizontale) rendu avec ${combWires} liaisons rouges`
+  );
 }
 
 console.log(`\nRésultat Frontend : ${passed} réussi(s), ${failed} échoué(s).`);
