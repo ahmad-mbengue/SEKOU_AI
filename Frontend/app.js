@@ -212,6 +212,55 @@ document.getElementById("menu-upgrade")?.addEventListener("click", () => {
   showToast("Vous disposez déjà de l'offre Sekou ESP illimitée !");
 });
 
+// ===== Sélecteur visuel de niveau d'effort IA (Slider coloré à 4 crans) =====
+const EFFORT_LEVELS = [
+  { key: "auto",     label: "Auto",   sub: "Sekou · Routage intelligent" },
+  { key: "fast",     label: "Rapide", sub: "Sekou · Réponse éclair" },
+  { key: "advanced", label: "Avancé", sub: "Sekou · Code, Maths & Docs" },
+  { key: "expert",   label: "Expert", sub: "Sekou · Raisonnement profond" },
+];
+
+function setEffortMode(key) {
+  const idx = Math.max(0, EFFORT_LEVELS.findIndex((l) => l.key === key));
+  const lvl = EFFORT_LEVELS[idx] || EFFORT_LEVELS[0];
+
+  const aiSel = document.getElementById("ai-mode-select");
+  const trigger = document.getElementById("effort-trigger");
+  const popover = document.getElementById("effort-popover");
+  const ttl = document.getElementById("effort-title");
+  const sub = document.getElementById("effort-subtitle");
+  const pillVal = document.getElementById("effort-pill-val");
+  const track = document.getElementById("effort-track");
+  const fill = document.getElementById("effort-fill");
+  const thumb = document.getElementById("effort-thumb");
+
+  if (aiSel) aiSel.value = lvl.key;
+  if (trigger) trigger.dataset.effort = lvl.key;
+  if (popover) popover.dataset.effort = lvl.key;
+  if (ttl) ttl.textContent = lvl.label;
+  if (sub) sub.textContent = lvl.sub;
+  if (pillVal) pillVal.textContent = lvl.label;
+
+  if (track) {
+    track.setAttribute("aria-valuenow", String(idx));
+    track.setAttribute("aria-valuetext", lvl.label);
+  }
+  const frac = idx / 3;
+  if (thumb) {
+    thumb.style.left = `calc(2px + (100% - 36px) * ${frac})`;
+  }
+  if (fill) {
+    fill.style.width = `calc(36px + (100% - 36px) * ${frac})`;
+  }
+  document.querySelectorAll("#effort-popover .effort-dot").forEach((dot) => {
+    const s = Number(dot.dataset.stop);
+    dot.classList.toggle("passed", s < idx);
+  });
+  document.querySelectorAll("#effort-popover .effort-step-btn").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.effortKey === lvl.key);
+  });
+}
+
 // ===== Préférences & Personnalisation utilisateur =====
 const DEFAULT_PREFS = {
   theme: "auto",
@@ -1313,54 +1362,10 @@ chatContextMenu.addEventListener("click", async (e) => {
   }
 });
 
-// ===== Sélecteur visuel de niveau d'effort IA (Slider coloré à 4 crans) =====
-const EFFORT_LEVELS = [
-  { key: "auto",     label: "Auto",   sub: "Sekou · Routage intelligent" },
-  { key: "fast",     label: "Rapide", sub: "Sekou · Réponse éclair" },
-  { key: "advanced", label: "Avancé", sub: "Sekou · Code, Maths & Docs" },
-  { key: "expert",   label: "Expert", sub: "Sekou · Raisonnement profond" },
-];
-
+// ===== Interactions du sélecteur visuel de niveau d'effort IA =====
 const effortTrigger = document.getElementById("effort-trigger");
 const effortPopover = document.getElementById("effort-popover");
-const effortTitle = document.getElementById("effort-title");
-const effortSubtitle = document.getElementById("effort-subtitle");
-const effortPillVal = document.getElementById("effort-pill-val");
 const effortTrack = document.getElementById("effort-track");
-const effortFill = document.getElementById("effort-fill");
-const effortThumb = document.getElementById("effort-thumb");
-
-function setEffortMode(key) {
-  const idx = Math.max(0, EFFORT_LEVELS.findIndex((l) => l.key === key));
-  const lvl = EFFORT_LEVELS[idx] || EFFORT_LEVELS[0];
-
-  const aiSel = document.getElementById("ai-mode-select");
-  if (aiSel) aiSel.value = lvl.key;
-  if (effortTrigger) effortTrigger.dataset.effort = lvl.key;
-  if (effortPopover) effortPopover.dataset.effort = lvl.key;
-  if (effortTitle) effortTitle.textContent = lvl.label;
-  if (effortSubtitle) effortSubtitle.textContent = lvl.sub;
-  if (effortPillVal) effortPillVal.textContent = lvl.label;
-
-  if (effortTrack) {
-    effortTrack.setAttribute("aria-valuenow", String(idx));
-    effortTrack.setAttribute("aria-valuetext", lvl.label);
-  }
-  const frac = idx / 3;
-  if (effortThumb) {
-    effortThumb.style.left = `calc(2px + (100% - 36px) * ${frac})`;
-  }
-  if (effortFill) {
-    effortFill.style.width = `calc(36px + (100% - 36px) * ${frac})`;
-  }
-  document.querySelectorAll("#effort-popover .effort-dot").forEach((dot) => {
-    const s = Number(dot.dataset.stop);
-    dot.classList.toggle("passed", s < idx);
-  });
-  document.querySelectorAll("#effort-popover .effort-step-btn").forEach((btn) => {
-    btn.classList.toggle("active", btn.dataset.effortKey === lvl.key);
-  });
-}
 
 function openEffortPopover() {
   if (!effortPopover || !effortTrigger) return;

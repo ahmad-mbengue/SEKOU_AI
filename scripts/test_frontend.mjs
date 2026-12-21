@@ -382,5 +382,84 @@ assertTrue(
   "classDiagram : guillemets parasites autour des libellés de relation nettoyés (fini &quot;)"
 );
 
+// 9. Démarrage réel de Frontend/app.js contre tous les IDs de Frontend/index.html (anti-TDZ / anti-crash au boot)
+{
+  const htmlSrc = fs.readFileSync(path.join(rootDir, "Frontend/index.html"), "utf8");
+  const ids = new Set();
+  for (const m of htmlSrc.matchAll(/\bid="([^"]+)"/g)) ids.add(m[1]);
+  const elMap = new Map();
+  const makeStubEl = (id) => {
+    const el = new FakeElement("div");
+    el.id = id;
+    el.value = "";
+    el.checked = false;
+    el.files = [];
+    el.scrollHeight = 40;
+    el.scrollTop = 0;
+    el.focus = () => {};
+    el.click = () => {};
+    el.reset = () => {};
+    el.contains = () => false;
+    el.closest = () => null;
+    el.getBoundingClientRect = () => ({ left: 0, top: 0, right: 200, bottom: 40, width: 200, height: 40 });
+    el.classList.remove = (...cls) => cls.forEach((c) => el.classList._set.delete(c));
+    el.classList.toggle = (c, force) => {
+      const on = force !== undefined ? Boolean(force) : !el.classList._set.has(c);
+      if (on) el.classList._set.add(c);
+      else el.classList._set.delete(c);
+      return on;
+    };
+    el.querySelector = () => makeStubEl("q");
+    el.querySelectorAll = () => [];
+    return el;
+  };
+  ids.forEach((id) => elMap.set(id, makeStubEl(id)));
+
+  const appRoot = makeStubEl("app-root");
+  const appSandbox = {
+    window: null,
+    innerWidth: 1280,
+    innerHeight: 800,
+    location: { protocol: "https:", origin: "https://sekou-ai-0cfj.onrender.com", pathname: "/index.html", hash: "", href: "https://sekou-ai-0cfj.onrender.com/index.html" },
+    localStorage: { _m: new Map(), getItem(k) { return this._m.get(k) ?? null; }, setItem(k, v) { this._m.set(k, String(v)); }, removeItem(k) { this._m.delete(k); } },
+    document: {
+      documentElement: makeStubEl("html"),
+      body: makeStubEl("body"),
+      getElementById: (id) => elMap.get(id) || null,
+      querySelector: (sel) => (sel === ".app" ? appRoot : makeStubEl(sel)),
+      querySelectorAll: () => [],
+      createElement: (tag) => makeStubEl(tag),
+      createTextNode: (t) => new FakeTextNode(t),
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    },
+    navigator: { clipboard: { writeText: async () => {} } },
+    fetch: async () => ({ ok: false, status: 401, json: async () => ({}) }),
+    matchMedia: () => ({ matches: false, addEventListener: () => {} }),
+    requestAnimationFrame: () => {},
+    URL: { createObjectURL: () => "blob:mock", revokeObjectURL: () => {} },
+    Blob: class {},
+    TextEncoder,
+    btoa: (s) => Buffer.from(s, "binary").toString("base64"),
+    console,
+    setTimeout: () => 0,
+    clearTimeout: () => {},
+    setInterval: () => 0,
+    clearInterval: () => {},
+    SekouMarkdown: sandbox.SekouMarkdown,
+    SekouVisuals: sandbox.SekouVisuals,
+  };
+  appSandbox.window = appSandbox;
+  appSandbox.globalThis = appSandbox;
+
+  let bootErr = null;
+  try {
+    vm.runInNewContext(fs.readFileSync(path.join(rootDir, "Frontend/app.js"), "utf8"), appSandbox);
+  } catch (e) {
+    bootErr = e;
+  }
+  assertTrue(bootErr === null, `Démarrage complet de Frontend/app.js sans erreur${bootErr ? " (" + bootErr.message + ")" : ""}`);
+}
+
 console.log(`\nRésultat Frontend : ${passed} réussi(s), ${failed} échoué(s).`);
 process.exit(failed > 0 ? 1 : 0);
