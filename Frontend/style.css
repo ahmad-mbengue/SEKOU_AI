@@ -958,3 +958,97 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
 .ws-section {
   margin-bottom: 18px;
 }
+
+
+/* Modale Profil utilisateur & Badges de rôle */
+.popover-user-header {
+  cursor: pointer;
+}
+.profile-modal-card {
+  max-width: 620px;
+}
+.profile-modal-head-user {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.avatar-lg {
+  width: 46px;
+  height: 46px;
+  font-size: 18px;
+  flex-shrink: 0;
+}
+.profile-modal-name-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.role-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+.role-pill.role-super_admin {
+  background: linear-gradient(135deg, #7c3aed, #db2777);
+  color: #fff;
+}
+.role-pill.role-admin {
+  background: #2563eb;
+  color: #fff;
+}
+.role-pill.role-delegue {
+  background: #059669;
+  color: #fff;
+}
+.role-pill.role-student {
+  background: #e5e7eb;
+  color: #374151;
+}
+@media (prefers-color-scheme: dark) {
+  .role-pill.role-student {
+    background: #374151;
+    color: #e5e7eb;
+  }
+}
+.profile-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+  margin-bottom: 16px;
+}
+.profile-info-card {
+  border: 1px solid var(--border, #e5e7eb);
+  border-radius: 12px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.profile-label {
+  font-size: 11.5px;
+  opacity: 0.72;
+}
+.profile-section {
+  margin-bottom: 14px;
+}
+.profile-section h3 {
+  font-size: 13.5px;
+  margin: 0 0 8px 0;
+}
+.profile-capabilities {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.profile-actions-row {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}

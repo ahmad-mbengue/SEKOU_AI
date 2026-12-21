@@ -172,9 +172,143 @@ document.getElementById("menu-customize")?.addEventListener("click", () => {
   showToast("Personnalisation de l'assistant bientôt disponible.");
 });
 
-document.getElementById("menu-profile")?.addEventListener("click", () => {
+const profileModal = document.getElementById("profile-modal");
+const closeProfileBtn = document.getElementById("close-profile-btn");
+
+function roleDisplayLabel(u) {
+  if (u?.role_label) return u.role_label;
+  switch (u?.role) {
+    case "super_admin": return "Super Admin";
+    case "admin": return "Administrateur";
+    case "delegue": return "Délégué";
+    default: return "Étudiant";
+  }
+}
+
+function renderProfileModalData(u, activity = null) {
+  if (!u) return;
+  const shown = u.name ? u.name.charAt(0).toUpperCase() + u.name.slice(1) : "Utilisateur";
+  const roleCode = u.role || "student";
+  const roleLabel = roleDisplayLabel(u);
+
+  const av = document.getElementById("profile-modal-avatar");
+  const title = document.getElementById("profile-modal-title");
+  const email = document.getElementById("profile-modal-email");
+  const rolePill = document.getElementById("profile-role-pill");
+  const statusVal = document.getElementById("profile-status-val");
+  const roleVal = document.getElementById("profile-role-val");
+  const deptVal = document.getElementById("profile-dept-val");
+  const levelVal = document.getElementById("profile-level-val");
+  const trackVal = document.getElementById("profile-track-val");
+  const createdVal = document.getElementById("profile-created-val");
+  const actPills = document.getElementById("profile-activity-pills");
+  const capList = document.getElementById("profile-capabilities-list");
+  const monBtn = document.getElementById("profile-open-mon-btn");
+
+  if (av) av.textContent = shown.charAt(0);
+  if (title) title.textContent = shown;
+  if (email) email.textContent = u.email || "";
+  if (rolePill) {
+    rolePill.textContent = roleLabel;
+    rolePill.className = `role-pill role-${roleCode}`;
+  }
+  if (statusVal) {
+    const activeTxt = u.is_active === false ? "Désactivé" : "Actif";
+    const verTxt = u.email_verified ? "E-mail vérifié" : "Non vérifié";
+    statusVal.textContent = `${activeTxt} · ${verTxt}`;
+  }
+  if (roleVal) roleVal.textContent = roleLabel;
+  if (deptVal) deptVal.textContent = `ESP Dakar · ${u.department || "Genie Informatique"}`;
+  if (levelVal) levelVal.textContent = u.level || "2A";
+  if (trackVal) {
+    trackVal.textContent = u.track_code
+      ? `${u.track_code}${u.track_name ? " — " + u.track_name : ""}`
+      : "Non défini";
+  }
+  if (createdVal) {
+    if (u.created_at) {
+      const dt = new Date(String(u.created_at).replace(" ", "T"));
+      createdVal.textContent = isNaN(dt.getTime())
+        ? String(u.created_at)
+        : dt.toLocaleDateString("fr-FR", { day: "2-digit", month: "long", year: "numeric" });
+    } else {
+      createdVal.textContent = "—";
+    }
+  }
+  if (monBtn) monBtn.hidden = !Boolean(u.can_view_monitoring);
+
+  if (capList) {
+    capList.textContent = "";
+    const caps = Array.isArray(u.capabilities) && u.capabilities.length
+      ? u.capabilities
+      : ["Accès à l'assistant Sekou AI"];
+    caps.forEach((txt) => {
+      const li = document.createElement("li");
+      li.textContent = txt;
+      capList.appendChild(li);
+    });
+  }
+
+  if (actPills) {
+    actPills.textContent = "";
+    const items = activity
+      ? [
+          `Discussions : ${activity.conversations_count ?? 0}`,
+          `Messages : ${activity.messages_count ?? 0}`,
+          `Requêtes aujourd'hui : ${activity.today_requests ?? 0}`,
+          `Tokens aujourd'hui : ${activity.today_tokens ?? 0}`,
+          `Changements parcours (mois) : ${activity.track_changes_used ?? 0}/${activity.track_changes_max ?? 3}`,
+          activity.quota_mode === "enforce" && activity.rpm_limit
+            ? `Limite : ${activity.rpm_limit} req/min`
+            : "Quotas : mode observation",
+        ]
+      : ["Chargement de l'activité…"];
+    items.forEach((txt) => {
+      const sp = document.createElement("span");
+      sp.className = "docs-stat-pill";
+      sp.textContent = txt;
+      actPills.appendChild(sp);
+    });
+  }
+}
+
+async function openProfileModal() {
+  if (!profileModal) return;
   closeProfileMenu();
-  if (user) showToast(`Connecté avec ${user.email}`);
+  profileModal.hidden = false;
+  if (user) renderProfileModalData(user, null);
+  try {
+    const r = await api("/auth.php?action=profile");
+    const d = await r.json();
+    if (r.ok && d.user) {
+      user = d.user;
+      renderProfileModalData(d.user, d.activity || null);
+    }
+  } catch {
+    if (user) renderProfileModalData(user, {});
+  }
+}
+
+function closeProfileModal() {
+  if (profileModal) profileModal.hidden = true;
+}
+
+closeProfileBtn?.addEventListener("click", closeProfileModal);
+profileModal?.addEventListener("click", (e) => {
+  if (e.target === profileModal) closeProfileModal();
+});
+document.querySelector(".popover-user-header")?.addEventListener("click", openProfileModal);
+document.getElementById("menu-profile")?.addEventListener("click", openProfileModal);
+
+document.getElementById("profile-open-track-btn")?.addEventListener("click", () => {
+  closeProfileModal();
+  openDocsModal();
+  document.querySelector('#docs-modal-tabs .modal-tab[data-tab="workspace"]')?.click();
+});
+document.getElementById("profile-open-mon-btn")?.addEventListener("click", () => {
+  closeProfileModal();
+  openDocsModal();
+  document.querySelector('#docs-modal-tabs .modal-tab[data-tab="monitoring"]')?.click();
 });
 
 document.getElementById("menu-help")?.addEventListener("click", () => {
@@ -1090,9 +1224,10 @@ async function init() {
   avatar.textContent = shown.charAt(0);
   popoverName.textContent = shown;
   popoverAvatar.textContent = shown.charAt(0);
+  const roleLabel = roleDisplayLabel(user);
   const deptLabel = `${user.department || "Génie Informatique"} · ${user.level || "2A"}`;
-  if (userRoleEl) userRoleEl.textContent = deptLabel;
-  if (popoverBadge) popoverBadge.textContent = `ESP Dakar · ${deptLabel}`;
+  if (userRoleEl) userRoleEl.textContent = `${roleLabel} · ${deptLabel}`;
+  if (popoverBadge) popoverBadge.textContent = `${roleLabel} · ${deptLabel}`;
 
   const hashMatch = location.hash.match(/^#chat=([a-zA-Z0-9-]{8,36})$/);
   const initialId = hashMatch ? hashMatch[1] : (localStorage.getItem("conversationId:" + user.id) || generateUUID());

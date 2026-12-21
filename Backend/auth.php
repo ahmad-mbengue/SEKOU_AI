@@ -74,6 +74,42 @@ function start_session(array $u): void {
     SessionManager::bindAuthenticatedUser($u);
 }
 
+function user_role_label(string $role): string {
+    return match ($role) {
+        'super_admin' => 'Super Admin',
+        'admin'       => 'Administrateur',
+        'delegue'     => 'Délégué',
+        default       => 'Étudiant',
+    };
+}
+
+function user_role_capabilities(string $role): array {
+    return match ($role) {
+        'super_admin' => [
+            'Accès complet à tous les documents ESP, départements et promotions',
+            'Importation, modification, suppression logique, restauration et purge définitive',
+            'Gestion globale des utilisateurs, rôles RBAC et sessions',
+            'Accès complet au Monitoring IA, coûts financiers, budgets et quotas',
+        ],
+        'admin' => [
+            'Consultation et gestion des documents de ton département',
+            'Importation, modification et suppression logique dans ton département',
+            'Gestion quotidienne des étudiants et exceptions de parcours',
+            'Accès aux statistiques générales du Monitoring IA',
+        ],
+        'delegue' => [
+            'Consultation et téléchargement des documents de ta promotion et de l’ESP',
+            'Importation, modification et suppression logique des documents de ta promotion',
+            'Réindexation RAG des documents de ta promotion',
+        ],
+        default => [
+            'Assistant IA Sekou (Auto, Rapide, Avancé, Expert)',
+            'Consultation, recherche RAG et téléchargement des cours autorisés',
+            'Gestion de ton parcours académique (3 modifications / mois) et de tes discussions',
+        ],
+    };
+}
+
 function user_payload(array $u): array {
     global $config;
     $effRole = DocumentAccessGuard::resolveRole($u, $config) ?? 'student';
@@ -82,12 +118,19 @@ function user_payload(array $u): array {
         'name'                => $u['name'],
         'email'               => $u['email'],
         'role'                => $effRole,
+        'role_label'          => user_role_label($effRole),
         'department'          => $u['department'] ?? 'Genie Informatique',
         'level'               => $u['level'] ?? '2A',
         'track_id'            => isset($u['track_id']) && $u['track_id'] !== null ? (int) $u['track_id'] : null,
+        'track_code'          => $u['track_code'] ?? null,
+        'track_name'          => $u['track_name'] ?? null,
+        'email_verified'      => !empty($u['email_verified_at']),
+        'is_active'           => array_key_exists('is_active', $u) ? (bool) $u['is_active'] : true,
+        'created_at'          => $u['created_at'] ?? null,
         'can_manage_docs'     => is_doc_manager($u),
         'can_view_monitoring' => Rbac::hasPermission($u, 'monitoring.view_general', $config),
         'is_super_admin'      => $effRole === 'super_admin',
+        'capabilities'        => user_role_capabilities($effRole),
     ];
 }
 
@@ -193,6 +236,73 @@ switch ($action) {
     case 'me':
         $u = require_active_user();
         out(['user' => user_payload($u)]);
+        break;
+
+    case 'profile':
+        $u = require_active_user();
+        $pdo = db();
+        $uid = (int) $u['id'];
+
+        $convCount = 0;
+        $msgCount  = 0;
+        $trackUsed = 0;
+        $todayReqs = 0;
+        $todayToks = 0;
+        $quotaLimits = ['rpm_limit' => null, 'daily_tokens' => null];
+        $quotaMode   = 'observe';
+
+        try {
+            $stC = $pdo->prepare('SELECT COUNT(*)::int FROM conversations WHERE user_id = ?');
+            $stC->execute([$uid]);
+            $convCount = (int) $stC->fetchColumn();
+
+            $stM = $pdo->prepare(
+                'SELECT COUNT(*)::int FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE c.user_id = ?'
+            );
+            $stM->execute([$uid]);
+            $msgCount = (int) $stM->fetchColumn();
+
+            $stT = $pdo->prepare(
+                "SELECT COUNT(*)::int FROM user_track_changes
+                 WHERE user_id = ? AND is_initial_choice = FALSE AND is_admin_exception = FALSE
+                   AND changed_at >= date_trunc('month', CURRENT_TIMESTAMP)"
+            );
+            $stT->execute([$uid]);
+            $trackUsed = (int) $stT->fetchColumn();
+
+            $dayKey = gmdate('Y-m-d');
+            $stQ = $pdo->prepare(
+                "SELECT request_count, token_count FROM user_quota_usage_windows
+                 WHERE user_id = ? AND window_type = 'day' AND window_key = ?"
+            );
+            $stQ->execute([$uid, $dayKey]);
+            $qRow = $stQ->fetch(PDO::FETCH_ASSOC);
+            if ($qRow) {
+                $todayReqs = (int) $qRow['request_count'];
+                $todayToks = (int) $qRow['token_count'];
+            }
+
+            require_once __DIR__ . '/AI/QuotaManager.php';
+            $quotaMode   = QuotaManager::mode($config);
+            $quotaLimits = QuotaManager::getEffectiveLimits($pdo, $u, $config);
+        } catch (Throwable $e) {
+            error_log('Profile stats fallback: ' . $e->getMessage());
+        }
+
+        out([
+            'user' => user_payload($u),
+            'activity' => [
+                'conversations_count' => $convCount,
+                'messages_count'      => $msgCount,
+                'track_changes_used'  => $trackUsed,
+                'track_changes_max'   => 3,
+                'today_requests'      => $todayReqs,
+                'today_tokens'        => $todayToks,
+                'quota_mode'          => $quotaMode,
+                'rpm_limit'           => $quotaLimits['rpm_limit'] ?? null,
+                'daily_token_limit'   => $quotaLimits['daily_tokens'] ?? null,
+            ],
+        ]);
         break;
 
     // Étape 1 de l'inscription : crée le compte (non vérifié) et envoie un code

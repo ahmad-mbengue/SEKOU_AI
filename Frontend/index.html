@@ -141,6 +141,71 @@
 <!-- Notification toast -->
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
+<!-- Modale Profil utilisateur complet (Rôle, Infos académiques, Permissions, Quotas) -->
+<div id="profile-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="profile-modal-title" hidden>
+    <div class="modal-card profile-modal-card">
+        <div class="modal-head">
+            <div class="profile-modal-head-user">
+                <div id="profile-modal-avatar" class="avatar avatar-lg" aria-hidden="true">?</div>
+                <div>
+                    <div class="profile-modal-name-row">
+                        <h2 id="profile-modal-title" class="modal-title">Mon profil</h2>
+                        <span id="profile-role-pill" class="role-pill role-student">Étudiant</span>
+                    </div>
+                    <p id="profile-modal-email" class="modal-subtitle"></p>
+                </div>
+            </div>
+            <button type="button" id="close-profile-btn" class="icon-btn" aria-label="Fermer">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            </button>
+        </div>
+
+        <div class="modal-body">
+            <div class="profile-grid">
+                <div class="profile-info-card">
+                    <span class="profile-label">Statut du compte</span>
+                    <strong id="profile-status-val">Actif · E-mail vérifié</strong>
+                </div>
+                <div class="profile-info-card">
+                    <span class="profile-label">Rôle attribué</span>
+                    <strong id="profile-role-val">Étudiant</strong>
+                </div>
+                <div class="profile-info-card">
+                    <span class="profile-label">Établissement & Département</span>
+                    <strong id="profile-dept-val">ESP Dakar · Génie Informatique</strong>
+                </div>
+                <div class="profile-info-card">
+                    <span class="profile-label">Classe / Niveau</span>
+                    <strong id="profile-level-val">2A</strong>
+                </div>
+                <div class="profile-info-card">
+                    <span class="profile-label">Parcours académique</span>
+                    <strong id="profile-track-val">Non défini</strong>
+                </div>
+                <div class="profile-info-card">
+                    <span class="profile-label">Membre depuis</span>
+                    <strong id="profile-created-val">—</strong>
+                </div>
+            </div>
+
+            <div class="profile-section">
+                <h3>Activité & Quotas</h3>
+                <div id="profile-activity-pills" class="docs-stats"></div>
+            </div>
+
+            <div class="profile-section">
+                <h3>Permissions de votre compte</h3>
+                <ul id="profile-capabilities-list" class="profile-capabilities"></ul>
+            </div>
+
+            <div class="profile-actions-row">
+                <button type="button" id="profile-open-track-btn" class="btn-mini">Gérer mon parcours</button>
+                <button type="button" id="profile-open-mon-btn" class="btn-primary-mini" hidden>Ouvrir le Monitoring IA</button>
+            </div>
+        </div>
+    </div>
+</div>
+
 <!-- Modale Base documentaire ESP Dakar / Génie Info (RAG) -->
 <div id="docs-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="docs-modal-title" hidden>
     <div class="modal-card">
