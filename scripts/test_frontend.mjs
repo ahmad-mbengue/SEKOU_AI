@@ -343,5 +343,16 @@ assertTrue(
   "Export Draw.io (.drawio) génère un XML mxGraph valide avec nœuds et liens"
 );
 
+// 8. classDiagram : guillemets sur libellés de relation retirés (évite &quot;...&quot;)
+const cleanedClass = sandbox.SekouVisuals.sanitizeMermaidCode(
+  'classDiagram\n  ab1 -- ex1 : "est lié à"\n  em1 ..> ex1 : "concerne"'
+);
+assertTrue(
+  cleanedClass.includes("ab1 -- ex1 : est lié à") &&
+    !cleanedClass.includes('"est lié à"') &&
+    cleanedClass.includes("em1 ..> ex1 : concerne"),
+  "classDiagram : guillemets parasites autour des libellés de relation nettoyés (fini &quot;)"
+);
+
 console.log(`\nRésultat Frontend : ${passed} réussi(s), ${failed} échoué(s).`);
 process.exit(failed > 0 ? 1 : 0);

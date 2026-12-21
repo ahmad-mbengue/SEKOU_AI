@@ -1154,6 +1154,16 @@
         return full;
       });
     }
+
+    // classDiagram / sequenceDiagram / stateDiagram : retire les guillemets entourant les labels de relations après ":"
+    // (sinon Mermaid v11 affiche littéralement &quot;label&quot;)
+    if (/^(?:classDiagram|sequenceDiagram|stateDiagram)/im.test(s)) {
+      s = s.replace(
+        /^(\s*[^:\n]+(?:--|\.\.|->>|-->>|-->|<--|<\.\.|\.\.>|<\|\.\.|\.\.\|>|<\|\-\-|\-\-\|>|\*--|--\*|o--|--o)[^:\n]*:\s*)"([^"\n]+)"\s*$/gm,
+        "$1$2"
+      );
+      s = s.replace(/&quot;/gi, "'");
+    }
     return s;
   }
 
@@ -1315,20 +1325,38 @@
     window.mermaid.initialize({
       startOnLoad: false,
       securityLevel: "strict",
-      theme: dark ? "dark" : "default",
-      flowchart: { htmlLabels: false, curve: "basis", padding: 14 },
-      sequence: { actorMargin: 45, messageMargin: 32, mirrorActors: false },
+      theme: "base",
+      fontFamily: 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif',
+      flowchart: { htmlLabels: false, curve: "basis", padding: 16, nodeSpacing: 42, rankSpacing: 52 },
+      class: { padding: 14 },
+      sequence: { actorMargin: 50, messageMargin: 36, mirrorActors: false },
       themeVariables: dark
         ? {
-            background: "#12141c",
-            primaryColor: "#1f2b5c",
+            background: "#161822",
+            primaryColor: "#1f294a",
             primaryTextColor: "#ececf1",
-            primaryBorderColor: "#4f8df9",
-            lineColor: "#8b98b8",
-            secondaryColor: "#1a1d28",
-            tertiaryColor: "#161822",
+            primaryBorderColor: "#5b8def",
+            lineColor: "#8fa2c8",
+            secondaryColor: "#1d2030",
+            tertiaryColor: "#181b28",
+            edgeLabelBackground: "#1b1e2b",
+            clusterBkg: "#161926",
+            clusterBorder: "#394872",
+            fontSize: "14px",
           }
-        : undefined,
+        : {
+            background: "#ffffff",
+            primaryColor: "#eef2ff",
+            primaryTextColor: "#14161c",
+            primaryBorderColor: "#4f6be8",
+            lineColor: "#475569",
+            secondaryColor: "#f8fafc",
+            tertiaryColor: "#f1f5f9",
+            edgeLabelBackground: "#ffffff",
+            clusterBkg: "#f8faff",
+            clusterBorder: "#c7d2fe",
+            fontSize: "14px",
+          },
     });
     return true;
   }
@@ -1551,6 +1579,14 @@
           svgEl.style.maxWidth = "100%";
           svgEl.style.height = "auto";
           svgEl.removeAttribute("height");
+          // Décode d'éventuelles entités &quot; résiduelles dans les textes SVG (classDiagram)
+          if (typeof svgEl.querySelectorAll === "function") {
+            svgEl.querySelectorAll("text, tspan").forEach((node) => {
+              if (node.textContent && node.textContent.includes("&quot;")) {
+                node.textContent = node.textContent.replace(/&quot;/g, "").trim();
+              }
+            });
+          }
         }
         expandBtn.hidden = false;
         svgBtn.hidden = false;
