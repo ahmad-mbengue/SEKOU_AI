@@ -8,11 +8,13 @@ require_once __DIR__ . '/QuizFlashcardsPlugin.php';
 require_once __DIR__ . '/ProExporterPlugin.php';
 require_once __DIR__ . '/DigitalCircuitPlugin.php';
 require_once __DIR__ . '/PacketTracerPlugin.php';
+require_once __DIR__ . '/GraphTheoryPlugin.php';
 
 final class PluginRegistry {
     /** @return SekouPluginInterface[] */
     public static function all(): array {
         return [
+            new GraphTheoryPlugin(),
             new PacketTracerPlugin(),
             new DigitalCircuitPlugin(),
             new NetworkCalcPlugin(),

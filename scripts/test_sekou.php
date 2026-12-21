@@ -727,5 +727,19 @@ assert_true(
     'Cas réel logigramme SSH : requête RAG ciblée sur ssh/protocole (0 bruit) et plugin Électronique non forcé'
 );
 
+$plGt = PluginRegistry::runEnabledPlugins(
+    null,
+    ['id' => 1, 'preferences_json' => ['enabled_plugins' => ['graph_theory' => true]]],
+    'Dessine le graphe du jeu de Nim (3, 3) avec les positions gagnantes et perdantes (théorie des graphes).'
+);
+$gtIds = array_map(static fn($p) => $p['id'], $plGt['used_plugins']);
+$vizGt = sekou_classify_visualization_intent('Trace le graphe pondéré pour Dijkstra de A à F', 'chat', []);
+assert_true(
+    in_array('graph_theory', $gtIds, true)
+        && $vizGt['intent'] === 'diagram'
+        && strpos($vizGt['directive'], '[[SEKOU_THEORY_GRAPH]]') !== false,
+    'Plugin Théorie des Graphes : déclenché sur Nim/Dijkstra et routé vers [[SEKOU_THEORY_GRAPH]] (sans Mermaid)'
+);
+
 echo "\nRésultat : $passed réussi(s), $failed échoué(s).\n";
 exit($failed > 0 ? 1 : 0);

@@ -1766,6 +1766,13 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
 .pt-card {
   width: min(860px, 100%);
 }
+.gt-card {
+  width: min(840px, 100%);
+}
+.gt-stage {
+  background: #ffffff !important;
+  padding: 12px !important;
+}
 .pt-stage {
   background: #f8fafc !important;
   padding: 10px !important;

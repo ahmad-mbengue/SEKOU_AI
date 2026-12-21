@@ -277,7 +277,7 @@ if ($cached !== null) {
     $gateway = new AiGateway($config);
     $hasWebPlugin = false;
     foreach ($pluginsUsed as $pu) {
-        if (in_array($pu['id'] ?? '', ['packet_tracer', 'digital_circuit', 'github_explorer', 'web_reader', 'network_calc', 'quiz_flashcards'], true)) {
+        if (in_array($pu['id'] ?? '', ['graph_theory', 'packet_tracer', 'digital_circuit', 'github_explorer', 'web_reader', 'network_calc', 'quiz_flashcards'], true)) {
             $hasWebPlugin = true;
             break;
         }

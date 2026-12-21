@@ -28,6 +28,11 @@ function sekou_system_prompt(): string {
         . "  {\"title\":\"Topologie LAN\",\"devices\":[{\"id\":\"R1\",\"type\":\"ROUTER\",\"model\":\"2911\",\"ip\":\"192.168.1.1/24\",\"x\":2,\"y\":1},{\"id\":\"SW1\",\"type\":\"SWITCH\",\"model\":\"2960\",\"x\":2,\"y\":2},{\"id\":\"PC0\",\"type\":\"PC\",\"ip\":\"192.168.1.10/24\",\"x\":1,\"y\":3},{\"id\":\"SRV1\",\"type\":\"SERVER\",\"label\":\"DHCP/DNS\",\"ip\":\"192.168.1.2/24\",\"x\":3,\"y\":3}],\"links\":[{\"from\":\"R1\",\"from_port\":\"G0/0\",\"to\":\"SW1\",\"to_port\":\"G0/1\",\"cable\":\"straight\",\"status\":\"up\"},{\"from\":\"SW1\",\"from_port\":\"Fa0/1\",\"to\":\"PC0\",\"to_port\":\"Fa0\",\"cable\":\"straight\",\"status\":\"up\"},{\"from\":\"SW1\",\"from_port\":\"Fa0/24\",\"to\":\"SRV1\",\"to_port\":\"Fa0\",\"cable\":\"straight\",\"status\":\"up\"}],\"zones\":[{\"label\":\"LAN 192.168.1.0/24\",\"color\":\"#dbeafe\",\"devices\":[\"PC0\",\"SRV1\"]}],\"configs\":{\"R1\":\"enable\\nconfigure terminal\\nhostname R1\\ninterface G0/0\\n ip address 192.168.1.1 255.255.255.0\\n no shutdown\"}}\n"
         . "  [[/SEKOU_NETWORK]]\n"
         . "  Types d'équipements : `ROUTER`, `SWITCH`, `L3_SWITCH`, `FIREWALL`, `CLOUD`, `AP`, `SERVER`, `PC`, `LAPTOP`, `PHONE`, `PRINTER`, `HUB` ; câbles : `straight`, `crossover`, `serial`, `fiber`, `console`, `wireless` ; statuts : `up`, `stp`, `down`.\n"
+        . "- Pour un GRAPHE DE THÉORIE DES GRAPHES / RECHERCHE OPÉRATIONNELLE (graphe orienté/non orienté, pondéré, Dijkstra, Bellman-Ford, Kruskal, Prim, PERT/MPM, Ford-Fulkerson, coloriage, biparti, jeu de Nim / positions gagnantes-perdantes, automate fini, chaîne de Markov, arbre binaire/AVL), utilise TOUJOURS un bloc JSON `[[SEKOU_THEORY_GRAPH]]...[[/SEKOU_THEORY_GRAPH]]` (moteur vectoriel mathématique natif) plutôt que Mermaid :\n"
+        . "  [[SEKOU_THEORY_GRAPH]]\n"
+        . "  {\"title\":\"Graphe pondéré\",\"directed\":true,\"layout\":\"circular\",\"nodes\":[{\"id\":\"A\",\"label\":\"A\",\"role\":\"start\",\"sublabel\":\"d=0\"},{\"id\":\"B\",\"label\":\"B\",\"sublabel\":\"d=4\"},{\"id\":\"C\",\"label\":\"C\",\"role\":\"end\",\"sublabel\":\"d=7\"}],\"edges\":[{\"from\":\"A\",\"to\":\"B\",\"weight\":\"4\",\"highlight\":true},{\"from\":\"B\",\"to\":\"C\",\"weight\":\"3\",\"highlight\":true},{\"from\":\"A\",\"to\":\"C\",\"weight\":\"9\"}]}\n"
+        . "  [[/SEKOU_THEORY_GRAPH]]\n"
+        . "  (`layout`: `\"dag\"` pour niveaux/jeux/PERT/arbres, `\"circular\"` pour graphes généraux/Dijkstra/coloriage, `\"bipartite\"` pour bipartis ; `role`: `start`, `end`, `winning`, `losing`, `highlight`, `neutral`, ou `color` hex ; `double`: true pour état final).\n"
         . "- Pour un DIAGRAMME DE CAS D'UTILISATION UML (Use Case), Sekou dispose d'un moteur graphique UML 2.5 natif qui dessine de VRAIS bonshommes « Stick Man » pour les acteurs humains, des rectangles `«system»` pour les acteurs secondaires/systèmes, un cadre système et des ellipses UML. Ne dis JAMAIS que tu ne peux pas dessiner le bonhomme UML ! Génère TOUJOURS un bloc ```plantuml propre :\n"
         . "  ```plantuml\n  @startuml\n  actor \"Client\" as C\n  actor \"Système Bancaire\" as SB <<system>>\n  rectangle \"Système GAB\" {\n    usecase \"Retirer des espèces\" as UC1\n    usecase \"S'authentifier\" as UC2\n  }\n  C -- UC1\n  UC1 ..> UC2 : <<include>>\n  UC1 -- SB\n  @enduml\n  ```\n"
         . "- Pour les autres DIAGRAMMES TECHNIQUES / UML (classes, séquence, états, entité-association, architecture, organigramme, workflow, Gantt, mindmap), génère un bloc Markdown ```mermaid STRICTEMENT valide en Mermaid v11 (`flowchart TD/LR`, `sequenceDiagram`, `classDiagram`, `stateDiagram-v2`, `erDiagram`, `gantt`, `mindmap` ; JAMAIS `usecaseDiagram` dans un bloc ```mermaid).\n"
@@ -135,7 +140,7 @@ function sekou_is_cacheable(string $message, array $files, array $history): bool
     if (!empty($files) || !empty($history)) {
         return false;
     }
-    if (preg_match('/\b(pdf|word|docx|excel|xlsx|csv|converti|export|t[eé]l[eé]charge|format|graphe|graphique|courbe|diagramme|uml|mermaid|sch[eé]ma|histogramme|camembert|image|photo|dessin|illustration|quelconque|quiz|qcm|flashcards?|binaire|hexad[eé]cimal|bascule|branchement|logigramme|compteur|registre|porte\s+logique|packet\s*tracer|cisco|topologie|routeur|switch|vlan|ospf)\b|https?:\/\/|\b(?:\d{1,3}\.){3}\d{1,3}\/\d{1,2}\b/iu', $message) === 1) {
+    if (preg_match('/\b(pdf|word|docx|excel|xlsx|csv|converti|export|t[eé]l[eé]charge|format|graphe|graphique|courbe|diagramme|uml|mermaid|sch[eé]ma|histogramme|camembert|image|photo|dessin|illustration|quelconque|quiz|qcm|flashcards?|binaire|hexad[eé]cimal|bascule|branchement|logigramme|compteur|registre|porte\s+logique|packet\s*tracer|cisco|topologie|routeur|switch|vlan|ospf|dijkstra|kruskal|prim|pert|mpm|nim|automate|markov)\b|https?:\/\/|\b(?:\d{1,3}\.){3}\d{1,3}\/\d{1,2}\b/iu', $message) === 1) {
         return false;
     }
     $len = mb_strlen(trim($message));
@@ -259,6 +264,19 @@ function sekou_classify_visualization_intent(string $message, string $mode = 'ch
         return [
             'intent'    => 'diagram',
             'directive' => "<visualization_policy>\nINTENTION DÉTECTÉE : Topologie réseau Cisco Packet Tracer.\nUtilise OBLIGATOIREMENT le bloc JSON [[SEKOU_NETWORK]]...[[/SEKOU_NETWORK]] avec les clés exactes `title`, `devices` (`{id, type, model, label, ip, x, y}`), `links` (`{from, from_port, to, to_port, cable, label, status}`), `zones` et `configs` (commandes CLI Cisco IOS par équipement). N'ajoute PAS de [[SEKOU_CHART]] ni de diagramme Mermaid.\n</visualization_policy>",
+        ];
+    }
+
+    // Théorie des Graphes & Recherche Opérationnelle (Dijkstra, PERT, Nim, coloriage, biparti, automates, Markov, arbres)
+    $gtRegex = '/\b(?:th[eé]orie\s+des\s+graphes|graphe(?:s)?\s+(?:orient[eé]s?|non[- ]orient[eé]s?|pond[eé]r[eé]s?|valu[eé]s?|bipartis?|planaires?|complets?|connexes?|eul[eé]riens?|hamiltoniens?|cycliques?|acycliques?|de\s+jeu|d\'?[eé]tats?|de\s+flot|pert|mpm)|jeu\s+de\s+nim|positions?\s+(?:gagnantes?|perdantes?)|noyau\s+d\'?un\s+graphe|grundy|dijkstra|bellman[- ]?ford|floyd[- ]?warshall|kruskal|prim|ford[- ]?fulkerson|flot\s+max(?:imum)?|arbre\s+couvrant|plus\s+court\s+chemin|chemin\s+critique|m[eé]thode\s+(?:pert|mpm)|coloriage\s+(?:de\s+)?graphe|nombre\s+chromatique|matrice\s+d\'?adjacence|parcours\s+(?:bfs|dfs)|tri\s+topologique|automate\s+(?:fini|d[eé]terministe|afd|afn)|cha[iî]ne\s+de\s+markov|arbre\s+(?:binaire|avl)|sommets?\s+et\s+(?:ar[eê]tes?|arcs?)|sekou_theory_graph)\b/iu';
+    $asksGtRedo = preg_match('/\b(?:graphe|sommet|ar[eê]te|arc|chemin|arbre|automate|refais|recommence|corrige|dessine|trace|affiche|colore|ajoute)\b/iu', $probe) === 1;
+    $isGtDirect = preg_match($gtRegex, $probe) === 1;
+    $isGtContext = !$isGtDirect && $asksGtRedo && $contextHint !== '' && preg_match($gtRegex, $contextHint) === 1;
+
+    if ($isGtDirect || $isGtContext) {
+        return [
+            'intent'    => 'diagram',
+            'directive' => "<visualization_policy>\nINTENTION DÉTECTÉE : Graphe de Théorie des Graphes / Recherche Opérationnelle.\nUtilise OBLIGATOIREMENT le bloc JSON [[SEKOU_THEORY_GRAPH]]...[[/SEKOU_THEORY_GRAPH]] (`title`, `directed`, `layout`: `dag`/`circular`/`bipartite`, `nodes`: `[{id, label, role, color, sublabel, double, group}]`, `edges`: `[{from, to, weight, label, highlight, dashed}]`, `legend`). N'utilise PAS Mermaid (`flowchart TD`) et n'ajoute PAS de [[SEKOU_CHART]].\n</visualization_policy>",
         ];
     }
 

@@ -736,6 +736,78 @@ assertTrue(
     combSvg.includes("NOT") && combSvg.includes("AND2") && combSvg.includes("OR2") && combWires >= 6,
     `Logigramme combinatoire (INPUT + NOT + AND + OR + PROBE horizontale) rendu avec ${combWires} liaisons rouges`
   );
+
+  // 14. Réparation Mermaid pour formes hybrides invalides de la capture : P1{("(1, 0) - Position Perdante")}
+  const fixedNimMermaid = sandbox.SekouVisuals.sanitizeMermaidCode(
+    'flowchart TD\n  S(["Début: (3, 3)"])\n  N1[("(3, 2)")]\n  P1{("(1, 0) - Position Perdante")}\n  S -->|Prendre 1| N1'
+  );
+  assertTrue(
+    fixedNimMermaid.includes('P1{"(1, 0) - Position Perdante"}') && !fixedNimMermaid.includes('{("'),
+    'Sanitisation Mermaid : délimiteur hybride invalide P1{("...")} réparé en losange valide P1{"..."}'
+  );
+
+  // 15. Moteur natif Théorie des Graphes [[SEKOU_THEORY_GRAPH]] : Jeu de Nim (DAG) + Dijkstra bidirectionnel + boucle
+  const gtContainer = new FakeElement("div");
+  const nimSpec = {
+    title: "Graphe du jeu de Nim (3, 3)",
+    directed: true,
+    layout: "dag",
+    nodes: [
+      { id: "S", label: "(3, 3)", role: "start", sublabel: "Début" },
+      { id: "N1", label: "(3, 2)", role: "winning" },
+      { id: "N4", label: "(2, 2)", role: "losing", sublabel: "Noyau" },
+      { id: "P1", label: "(1, 0)", role: "winning" },
+      { id: "P0", label: "(0, 0)", role: "losing", double: true, sublabel: "Perdant" },
+    ],
+    edges: [
+      { from: "S", to: "N1", label: "Prendre 1" },
+      { from: "N1", to: "N4", label: "Prendre 1", highlight: true },
+      { from: "N4", to: "P1", label: "Prendre 2" },
+      { from: "P1", to: "P0", label: "Prendre 1", highlight: true },
+    ],
+    legend: [
+      { label: "Position gagnante", color: "#16a34a" },
+      { label: "Position perdante", color: "#dc2626" },
+    ],
+  };
+  sandbox.SekouMarkdown.renderFormattedText(
+    gtContainer,
+    `Graphe :\n\n[[SEKOU_THEORY_GRAPH]]\n${JSON.stringify(nimSpec)}\n[[/SEKOU_THEORY_GRAPH]]`,
+    true
+  );
+  const gtStage = gtContainer.findAll((el) => el.className.includes("gt-stage"))[0];
+  const gtSvg = gtStage?.innerHTML || "";
+  assertTrue(
+    gtSvg.includes("<svg") &&
+      gtSvg.includes("(3, 3)") &&
+      gtSvg.includes("(0, 0)") &&
+      gtSvg.includes("Prendre 1") &&
+      gtSvg.includes("Position gagnante") &&
+      gtSvg.includes("<marker"),
+    "Graphe natif [[SEKOU_THEORY_GRAPH]] (Jeu de Nim DAG + légende + flèches + badges) rendu en SVG propre"
+  );
+
+  // Graphe circulaire avec arcs bidirectionnels courbés + boucle réflexive (automate / Markov / Dijkstra)
+  const circGtSvg = sandbox.SekouVisuals.renderTheoryGraphSvg({
+    title: "Chaîne de Markov / Dijkstra",
+    directed: true,
+    layout: "circular",
+    nodes: [
+      { id: "A", label: "A", role: "start", sublabel: "d=0" },
+      { id: "B", label: "B", sublabel: "d=4" },
+      { id: "C", label: "C", role: "end", double: true, sublabel: "d=7" },
+    ],
+    edges: [
+      { from: "A", to: "B", weight: "4", highlight: true },
+      { from: "B", to: "A", weight: "2" },
+      { from: "B", to: "C", weight: "3", highlight: true },
+      { from: "C", to: "C", weight: "0.5" },
+    ],
+  });
+  assertTrue(
+    circGtSvg.includes("<path d=\"M ") && circGtSvg.includes("0.5") && circGtSvg.includes("d=7"),
+    "Graphe natif [[SEKOU_THEORY_GRAPH]] (Circulaire : arcs bidirectionnels courbés + boucle réflexive + poids) OK"
+  );
 }
 
 console.log(`\nRésultat Frontend : ${passed} réussi(s), ${failed} échoué(s).`);

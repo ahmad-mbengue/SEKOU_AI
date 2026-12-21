@@ -594,7 +594,7 @@
 
     container.classList.add("msg-formatted");
     const raw = String(content || "");
-    const widgetRegex = /\[\[SEKOU_CHART\]\]([\s\S]*?)\[\[\/SEKOU_CHART\]\]|\[\[SEKOU_GRAPH\]\]([\s\S]*?)\[\[\/SEKOU_GRAPH\]\]|\[\[SEKOU_DIAGRAM\]\]([\s\S]*?)\[\[\/SEKOU_DIAGRAM\]\]|\[\[SEKOU_QUIZ\]\]([\s\S]*?)\[\[\/SEKOU_QUIZ\]\]|\[\[SEKOU_CIRCUIT\]\]([\s\S]*?)\[\[\/SEKOU_CIRCUIT\]\]|\[\[SEKOU_NETWORK\]\]([\s\S]*?)\[\[\/SEKOU_NETWORK\]\]|\[\[SEKOU_RENDERED_IMAGE:([^|\]]+)\|([^|\]]*)\|([^\]]+)\]\]/g;
+    const widgetRegex = /\[\[SEKOU_CHART\]\]([\s\S]*?)\[\[\/SEKOU_CHART\]\]|\[\[SEKOU_GRAPH\]\]([\s\S]*?)\[\[\/SEKOU_GRAPH\]\]|\[\[SEKOU_DIAGRAM\]\]([\s\S]*?)\[\[\/SEKOU_DIAGRAM\]\]|\[\[SEKOU_QUIZ\]\]([\s\S]*?)\[\[\/SEKOU_QUIZ\]\]|\[\[SEKOU_CIRCUIT\]\]([\s\S]*?)\[\[\/SEKOU_CIRCUIT\]\]|\[\[SEKOU_NETWORK\]\]([\s\S]*?)\[\[\/SEKOU_NETWORK\]\]|\[\[SEKOU_THEORY_GRAPH\]\]([\s\S]*?)\[\[\/SEKOU_THEORY_GRAPH\]\]|\[\[SEKOU_RENDERED_IMAGE:([^|\]]+)\|([^|\]]*)\|([^\]]+)\]\]/g;
     let lastIndex = 0;
     let match;
 
@@ -641,11 +641,18 @@
         } catch {
           renderMarkdownSegment(container, match[6], handlers);
         }
-      } else if (match[7] !== undefined && root.SekouVisuals?.createImageCard) {
+      } else if (match[7] !== undefined && root.SekouVisuals?.createTheoryGraphCard) {
+        try {
+          const spec = parseWidgetJson(match[7]);
+          container.appendChild(root.SekouVisuals.createTheoryGraphCard(spec));
+        } catch {
+          renderMarkdownSegment(container, match[7], handlers);
+        }
+      } else if (match[8] !== undefined && root.SekouVisuals?.createImageCard) {
         container.appendChild(root.SekouVisuals.createImageCard({
-          mime: match[7],
-          prompt: match[8],
-          data: match[9],
+          mime: match[8],
+          prompt: match[9],
+          data: match[10],
           name: "image_sekou.png",
         }, handlers.onEditImage));
       }

@@ -1789,10 +1789,29 @@
       // Remplace les \n littéraux dans les chaînes quotées par de vrais espaces propres (évite l'affichage littéral "\n")
       s = s.replace(/"([^"\n]*\\n[^"\n]*)"/g, (_, inner) => `"${inner.replace(/\\n/g, " · ")}"`);
 
+      // Répare les formes hybrides invalides générées par les LLM : P1{("(1, 0)")} -> P1{"(1, 0)"}
+      s = s.replace(
+        /(\b[A-Za-z0-9_-]+\s*)\{\(\s*"([^"\n]*)"\s*\)\}/g,
+        (_, pre, inner) => `${pre}{"${inner.replace(/"/g, "'").trim()}"}`
+      );
+      s = s.replace(
+        /(\b[A-Za-z0-9_-]+\s*)\{\(([^}\n]*)\)\}/g,
+        (_, pre, inner) => `${pre}{"${inner.replace(/"/g, "'").trim()}"}`
+      );
+      // Répare les cercles contenant des parenthèses non quotées : N1(((3, 2))) -> N1(("(3, 2)"))
+      s = s.replace(
+        /(\b[A-Za-z0-9_-]+\s*)\(\(([^"\n]*\([^"\n]*\)[^"\n]*)\)\)/g,
+        (_, pre, inner) => `${pre}(("${inner.replace(/"/g, "'").trim()}"))`
+      );
       // Répare les labels carrés non quotés contenant parenthèses, slash ou deux-points : A[Label (Info) / détail]
       s = s.replace(
         /(\b[A-Za-z0-9_-]+\s*)\[([^\]"\n]*[()\/:][^\]"\n]*)\]/g,
-        (_, pre, inner) => `${pre}["${inner.replace(/"/g, "'").trim()}"]`
+        (_, pre, inner) => {
+          const t = inner.trim();
+          // Préserve les vrais cylindres [(...)] si c'est déjà une forme volontaire non-tuple
+          if (/^\("[^"]+"\)$/.test(t)) return `${pre}[${t}]`;
+          return `${pre}["${t.replace(/"/g, "'")}"]`;
+        }
       );
 
       // Répare les losanges non quotés contenant parenthèses, slash, deux-points ou ?
@@ -4497,6 +4516,588 @@
     return card;
   }
 
+  // ===== MOTEUR GRAPHIQUE NATIF THÉORIE DES GRAPHES & RO (Dijkstra, PERT, Nim, Coloriage, Automates) =====
+  let gtSeq = 0;
+
+  const GT_ROLE_STYLES = {
+    start:     { fill: "#dbeafe", stroke: "#2563eb", text: "#1e3a8a" },
+    end:       { fill: "#ede9fe", stroke: "#7c3aed", text: "#4c1d95" },
+    winning:   { fill: "#dcfce7", stroke: "#16a34a", text: "#14532d" },
+    gagnant:   { fill: "#dcfce7", stroke: "#16a34a", text: "#14532d" },
+    losing:    { fill: "#fee2e2", stroke: "#dc2626", text: "#7f1d1d" },
+    perdant:   { fill: "#fee2e2", stroke: "#dc2626", text: "#7f1d1d" },
+    highlight: { fill: "#fef3c7", stroke: "#d97706", text: "#78350f" },
+    path:      { fill: "#fef3c7", stroke: "#d97706", text: "#78350f" },
+    seta:      { fill: "#dbeafe", stroke: "#2563eb", text: "#1e3a8a" },
+    setb:      { fill: "#fce7f3", stroke: "#db2777", text: "#831843" },
+    neutral:   { fill: "#ffffff", stroke: "#334155", text: "#0f172a" },
+  };
+
+  const GT_COLOR_PALETTE = [
+    { fill: "#dbeafe", stroke: "#2563eb", text: "#1e3a8a" },
+    { fill: "#dcfce7", stroke: "#16a34a", text: "#14532d" },
+    { fill: "#fee2e2", stroke: "#dc2626", text: "#7f1d1d" },
+    { fill: "#fef3c7", stroke: "#d97706", text: "#78350f" },
+    { fill: "#f3e8ff", stroke: "#9333ea", text: "#581c87" },
+    { fill: "#cffafe", stroke: "#0891b2", text: "#164e63" },
+  ];
+
+  function normalizeTheoryGraphSpec(rawSpec) {
+    let s = rawSpec && typeof rawSpec === "object" ? rawSpec : {};
+    if (!Array.isArray(s.nodes) && !Array.isArray(s.vertices) && !Array.isArray(s.sommets)) {
+      if (s.graph && typeof s.graph === "object") s = s.graph;
+    }
+
+    const title = String(s.title || s.name || "Graphe — Théorie des Graphes").trim();
+    const directed = s.directed !== undefined
+      ? Boolean(s.directed)
+      : !/undirected|non[-_ ]?orient/i.test(String(s.type || s.kind || ""));
+
+    const rawNodes = Array.isArray(s.nodes) ? s.nodes
+      : (Array.isArray(s.vertices) ? s.vertices
+        : (Array.isArray(s.sommets) ? s.sommets
+          : (Array.isArray(s.states) ? s.states : [])));
+
+    const nodes = [];
+    const nodeMap = new Map();
+    const addNode = (rn) => {
+      if (typeof rn === "string" || typeof rn === "number") {
+        const id = String(rn).trim();
+        if (!id || nodeMap.has(id)) return;
+        const n = { id, label: id, role: "neutral", color: "", colorIndex: null, sublabel: "", double: false, group: "", x: NaN, y: NaN };
+        nodeMap.set(id, n);
+        nodes.push(n);
+        return;
+      }
+      if (!rn || typeof rn !== "object") return;
+      const id = String(rn.id ?? rn.name ?? rn.label ?? "").trim();
+      if (!id || nodeMap.has(id)) return;
+      const roleRaw = String(rn.role || rn.state || rn.status || rn.category || "neutral").trim().toLowerCase();
+      const pos = rn.position || rn.pos || {};
+      const gx = Number(rn.x ?? pos.x);
+      const gy = Number(rn.y ?? pos.y);
+      const n = {
+        id,
+        label: String(rn.label ?? rn.name ?? id).trim() || id,
+        role: roleRaw,
+        color: String(rn.color || "").trim(),
+        colorIndex: Number.isFinite(Number(rn.color_index ?? rn.colorIndex)) ? Number(rn.color_index ?? rn.colorIndex) : null,
+        sublabel: String(rn.sublabel ?? rn.badge ?? rn.distance ?? rn.note ?? "").trim(),
+        double: Boolean(rn.double || rn.final || rn.accepting || rn.terminal),
+        group: String(rn.group ?? rn.set ?? rn.partition ?? "").trim(),
+        x: Number.isFinite(gx) ? gx : NaN,
+        y: Number.isFinite(gy) ? gy : NaN,
+      };
+      nodeMap.set(id, n);
+      nodes.push(n);
+    };
+
+    rawNodes.forEach(addNode);
+
+    const rawEdges = Array.isArray(s.edges) ? s.edges
+      : (Array.isArray(s.arcs) ? s.arcs
+        : (Array.isArray(s.links) ? s.links
+          : (Array.isArray(s.transitions) ? s.transitions : [])));
+
+    const edges = [];
+    for (const re of rawEdges) {
+      if (!re || typeof re !== "object") continue;
+      const from = String(re.from ?? re.source ?? re.u ?? re.src ?? "").trim();
+      const to = String(re.to ?? re.target ?? re.v ?? re.dst ?? "").trim();
+      if (!from || !to) continue;
+      if (!nodeMap.has(from)) addNode(from);
+      if (!nodeMap.has(to)) addNode(to);
+      const weightStr = re.weight !== undefined && re.weight !== null && String(re.weight).trim() !== ""
+        ? String(re.weight).trim()
+        : String(re.label ?? re.cost ?? re.capacity ?? "").trim();
+      edges.push({
+        from,
+        to,
+        label: weightStr,
+        directed: re.directed !== undefined ? Boolean(re.directed) : directed,
+        highlight: Boolean(re.highlight || re.critical || re.in_path || re.selected || re.mst),
+        dashed: Boolean(re.dashed || re.virtual || re.fictive),
+        color: String(re.color || "").trim(),
+      });
+    }
+
+    // Détection automatique du layout le plus lisible
+    let layout = String(s.layout || "").trim().toLowerCase();
+    if (!["dag", "layered", "circular", "circle", "bipartite", "grid"].includes(layout)) {
+      const groups = new Set(nodes.map((n) => n.group.toUpperCase()).filter(Boolean));
+      if (groups.size === 2) {
+        layout = "bipartite";
+      } else if (directed && nodes.length >= 2) {
+        // Si au moins un sommet a un degré entrant nul (racine/source -> DAG, arbre, jeu de Nim, PERT), vue Niveaux
+        const inDeg = new Map(nodes.map((n) => [n.id, 0]));
+        edges.forEach((e) => {
+          if (e.from !== e.to) inDeg.set(e.to, (inDeg.get(e.to) || 0) + 1);
+        });
+        const hasRoot = [...inDeg.values()].some((d) => d === 0);
+        layout = hasRoot ? "dag" : "circular";
+      } else {
+        layout = "circular";
+      }
+    }
+    if (layout === "layered") layout = "dag";
+    if (layout === "circle") layout = "circular";
+
+    const legend = Array.isArray(s.legend)
+      ? s.legend.filter((l) => l && typeof l === "object" && l.label).map((l) => ({
+          label: String(l.label).trim(),
+          color: String(l.color || "#334155").trim(),
+        }))
+      : [];
+
+    return { title, directed, layout, nodes, edges, legend };
+  }
+
+  function computeTheoryGraphPositions(norm, forcedLayout = null) {
+    const layout = forcedLayout || norm.layout || "circular";
+    const nodes = norm.nodes;
+    const edges = norm.edges;
+    const nCount = nodes.length;
+
+    // Largeur/hauteur de chaque sommet (cercle parfait si court, pilule arrondie si tuple ex. "(3, 2)")
+    const dims = new Map();
+    for (const n of nodes) {
+      const len = n.label.length;
+      const rx = len <= 3 ? 23 : Math.min(78, Math.max(28, len * 4.5 + 16));
+      const ry = 22;
+      dims.set(n.id, { rx, ry });
+    }
+
+    const pos = new Map();
+    let svgW = 640;
+    let svgH = 380;
+
+    if (layout === "bipartite" && nCount >= 2) {
+      const groups = [...new Set(nodes.map((n) => n.group || "A"))];
+      const gA = groups[0];
+      const leftNodes = nodes.filter((n) => (n.group || "A") === gA);
+      const rightNodes = nodes.filter((n) => (n.group || "A") !== gA);
+      const maxCol = Math.max(leftNodes.length, rightNodes.length, 1);
+      const rowGap = 78;
+      svgW = 580;
+      svgH = Math.max(300, maxCol * rowGap + 110);
+      leftNodes.forEach((n, i) => {
+        const y = (svgH - (leftNodes.length - 1) * rowGap) / 2 + i * rowGap;
+        pos.set(n.id, { x: 145, y, level: 0 });
+      });
+      rightNodes.forEach((n, i) => {
+        const y = (svgH - (rightNodes.length - 1) * rowGap) / 2 + i * rowGap;
+        pos.set(n.id, { x: svgW - 145, y, level: 1 });
+      });
+    } else if (layout === "dag" && nCount >= 2) {
+      // Calcul robuste des niveaux topologiques (résistant aux cycles)
+      const adj = new Map(nodes.map((n) => [n.id, []]));
+      const parents = new Map(nodes.map((n) => [n.id, []]));
+      const inDeg = new Map(nodes.map((n) => [n.id, 0]));
+      for (const e of edges) {
+        if (e.from === e.to) continue;
+        adj.get(e.from)?.push(e.to);
+        parents.get(e.to)?.push(e.from);
+        inDeg.set(e.to, (inDeg.get(e.to) || 0) + 1);
+      }
+
+      const level = new Map();
+      const queue = [];
+      for (const n of nodes) {
+        if ((inDeg.get(n.id) || 0) === 0 || n.role === "start") {
+          level.set(n.id, 0);
+          queue.push(n.id);
+        }
+      }
+      if (!queue.length && nodes.length) {
+        level.set(nodes[0].id, 0);
+        queue.push(nodes[0].id);
+      }
+
+      // BFS borné (évite toute boucle infinie en présence de cycle)
+      const maxSteps = nCount * (edges.length + 2) + 20;
+      let steps = 0;
+      while (queue.length && steps++ < maxSteps) {
+        const u = queue.shift();
+        const lu = level.get(u) || 0;
+        for (const v of adj.get(u) || []) {
+          const nextLvl = Math.min(nCount - 1, lu + 1);
+          if (!level.has(v) || (nextLvl > level.get(v) && nextLvl < nCount)) {
+            level.set(v, nextLvl);
+            queue.push(v);
+          }
+        }
+      }
+      for (const n of nodes) {
+        if (!level.has(n.id)) level.set(n.id, 0);
+      }
+
+      const layers = new Map();
+      for (const n of nodes) {
+        const l = level.get(n.id) || 0;
+        if (!layers.has(l)) layers.set(l, []);
+        layers.get(l).push(n);
+      }
+      const sortedLvls = [...layers.keys()].sort((a, b) => a - b);
+
+      // Tri barycentrique léger pour limiter les croisements d'arêtes
+      const orderIdx = new Map();
+      sortedLvls.forEach((l, li) => {
+        const list = layers.get(l);
+        if (li > 0) {
+          list.sort((a, b) => {
+            const avg = (node) => {
+              const ps = (parents.get(node.id) || []).filter((p) => orderIdx.has(p));
+              if (!ps.length) return 999;
+              return ps.reduce((acc, p) => acc + orderIdx.get(p), 0) / ps.length;
+            };
+            return avg(a) - avg(b);
+          });
+        }
+        list.forEach((n, idx) => orderIdx.set(n.id, idx));
+      });
+
+      const maxRowWidth = Math.max(
+        ...sortedLvls.map((l) => {
+          const list = layers.get(l);
+          return list.reduce((sum, n) => sum + dims.get(n.id).rx * 2 + 44, 0);
+        }),
+        420
+      );
+      const rowStep = 108;
+      svgW = Math.max(580, Math.min(1080, maxRowWidth + 90));
+      svgH = Math.max(320, sortedLvls.length * rowStep + 100);
+
+      sortedLvls.forEach((l, li) => {
+        const list = layers.get(l);
+        const y = 66 + li * rowStep;
+        const totalW = list.reduce((sum, n) => sum + dims.get(n.id).rx * 2, 0) + Math.max(0, list.length - 1) * 44;
+        let curX = (svgW - totalW) / 2;
+        list.forEach((n) => {
+          const rx = dims.get(n.id).rx;
+          pos.set(n.id, { x: curX + rx, y, level: li });
+          curX += rx * 2 + 44;
+        });
+      });
+    } else {
+      // Layout circulaire élégant (Dijkstra, Kruskal/Prim, coloriage, Markov, cycles)
+      const radiusX = Math.max(125, Math.min(245, nCount * 30 + 60));
+      const radiusY = Math.max(108, Math.min(195, nCount * 24 + 48));
+      svgW = Math.max(560, radiusX * 2 + 210);
+      svgH = Math.max(360, radiusY * 2 + 190);
+      const cx = svgW / 2;
+      const cy = svgH / 2 - 6;
+      nodes.forEach((n, i) => {
+        const angle = -Math.PI / 2 + (2 * Math.PI * i) / Math.max(1, nCount);
+        pos.set(n.id, {
+          x: cx + Math.cos(angle) * radiusX,
+          y: cy + Math.sin(angle) * radiusY,
+          level: 0,
+        });
+      });
+    }
+
+    return { pos, dims, svgW, svgH, layout };
+  }
+
+  function renderTheoryGraphSvg(spec, forcedLayout = null) {
+    const norm = normalizeTheoryGraphSpec(spec);
+    const { pos, dims, svgW, svgH, layout } = computeTheoryGraphPositions(norm, forcedLayout);
+    const legendExtra = norm.legend.length ? 40 : 0;
+    const finalH = svgH + legendExtra;
+
+    const uid = ++gtSeq;
+    const sans = "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
+    const mono = "ui-monospace, SFMono-Regular, Consolas, monospace";
+
+    // Repère les arêtes bidirectionnelles et multiples pour les courber proprement
+    const pairDirected = new Set(norm.edges.map((e) => `${e.from}->${e.to}`));
+    const pairCounts = new Map();
+    const pairSeen = new Map();
+    norm.edges.forEach((e) => {
+      const k = [e.from, e.to].sort().join("::");
+      pairCounts.set(k, (pairCounts.get(k) || 0) + 1);
+    });
+
+    // Helper : point d'intersection exact sur l'ellipse/pilule du sommet
+    const borderPoint = (cx, cy, rx, ry, ux, uy, extraPad = 0) => {
+      const denom = Math.hypot(ux / (rx + extraPad), uy / (ry + extraPad)) || 1;
+      return [cx + ux / denom, cy + uy / denom];
+    };
+
+    const edgeSvg = [];
+    const customMarkers = new Map();
+    const ensureMarker = (color) => {
+      const key = color.replace(/[^a-z0-9]/gi, "");
+      const id = `gt-arr-${uid}-${key}`;
+      if (!customMarkers.has(id)) {
+        customMarkers.set(
+          id,
+          `<marker id="${id}" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7.5" markerHeight="7.5" orient="auto-start-reverse"><path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="${color}" /></marker>`
+        );
+      }
+      return id;
+    };
+
+    for (const e of norm.edges) {
+      const pA = pos.get(e.from);
+      const pB = pos.get(e.to);
+      const dA = dims.get(e.from);
+      const dB = dims.get(e.to);
+      if (!pA || !pB || !dA || !dB) continue;
+
+      const strokeCol = e.color || (e.highlight ? "#2563eb" : "#475569");
+      const strokeW = e.highlight ? 2.7 : 1.7;
+      const dashAttr = e.dashed ? ' stroke-dasharray="6 4"' : "";
+      const markerAttr = e.directed ? ` marker-end="url(#${ensureMarker(strokeCol)})"` : "";
+
+      // Boucle réflexive A -> A
+      if (e.from === e.to) {
+        const sx = pA.x - 12;
+        const sy = pA.y - dA.ry;
+        const ex = pA.x + 12;
+        const ey = pA.y - dA.ry - 2;
+        edgeSvg.push(
+          `<path d="M ${sx.toFixed(1)} ${sy.toFixed(1)} C ${(pA.x - 30).toFixed(1)} ${(pA.y - dA.ry - 42).toFixed(1)} ${(pA.x + 30).toFixed(1)} ${(pA.y - dA.ry - 42).toFixed(1)} ${ex.toFixed(1)} ${ey.toFixed(1)}" fill="none" stroke="${strokeCol}" stroke-width="${strokeW}"${dashAttr}${markerAttr} />`
+        );
+        if (e.label) {
+          const lx = pA.x;
+          const ly = pA.y - dA.ry - 34;
+          const lw = Math.max(22, e.label.length * 6.5 + 10);
+          edgeSvg.push(`<rect x="${(lx - lw / 2).toFixed(1)}" y="${(ly - 9).toFixed(1)}" width="${lw.toFixed(1)}" height="17" rx="8" fill="#ffffff" stroke="${e.highlight ? "#93c5fd" : "#cbd5e1"}" stroke-width="1" />`);
+          edgeSvg.push(`<text x="${lx.toFixed(1)}" y="${(ly + 3).toFixed(1)}" text-anchor="middle" font-family="${mono}" font-size="10.5" font-weight="700" fill="${e.highlight ? "#1d4ed8" : "#1e293b"}">${escapeXmlAttr(e.label)}</text>`);
+        }
+        continue;
+      }
+
+      const dx = pB.x - pA.x;
+      const dy = pB.y - pA.y;
+      const dist = Math.hypot(dx, dy) || 1;
+      const ux = dx / dist;
+      const uy = dy / dist;
+      const nx = -uy;
+      const ny = ux;
+
+      // Détermine la courbure (bidirectionnel, multi-arêtes, ou arc sautant >=2 niveaux en DAG)
+      const pk = [e.from, e.to].sort().join("::");
+      const totalPair = pairCounts.get(pk) || 1;
+      const seenIdx = pairSeen.get(pk) || 0;
+      pairSeen.set(pk, seenIdx + 1);
+
+      let curve = 0;
+      const hasReverse = pairDirected.has(`${e.to}->${e.from}`);
+      if (hasReverse && e.directed) {
+        curve = 28;
+      } else if (totalPair > 1) {
+        curve = (seenIdx - (totalPair - 1) / 2) * 32;
+      } else if (layout === "dag" && Math.abs((pB.level || 0) - (pA.level || 0)) >= 2) {
+        curve = pA.x <= svgW / 2 ? -34 : 34;
+      }
+
+      const [x1, y1] = borderPoint(pA.x, pA.y, dA.rx, dA.ry, ux, uy, 2);
+      const [x2, y2] = borderPoint(pB.x, pB.y, dB.rx, dB.ry, -ux, -uy, e.directed ? 4 : 2);
+      const qx = (x1 + x2) / 2 + nx * curve;
+      const qy = (y1 + y2) / 2 + ny * curve;
+
+      if (Math.abs(curve) < 1) {
+        edgeSvg.push(`<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="${strokeCol}" stroke-width="${strokeW}"${dashAttr}${markerAttr} stroke-linecap="round" />`);
+      } else {
+        edgeSvg.push(`<path d="M ${x1.toFixed(1)} ${y1.toFixed(1)} Q ${qx.toFixed(1)} ${qy.toFixed(1)} ${x2.toFixed(1)} ${y2.toFixed(1)}" fill="none" stroke="${strokeCol}" stroke-width="${strokeW}"${dashAttr}${markerAttr} stroke-linecap="round" />`);
+      }
+
+      if (e.label) {
+        // Point exact à t = 0.5 sur la courbe quadratique Bézier
+        const lx = 0.25 * x1 + 0.5 * qx + 0.25 * x2;
+        const ly = 0.25 * y1 + 0.5 * qy + 0.25 * y2;
+        const lw = Math.max(22, e.label.length * 6.4 + 12);
+        edgeSvg.push(`<rect x="${(lx - lw / 2).toFixed(1)}" y="${(ly - 9).toFixed(1)}" width="${lw.toFixed(1)}" height="18" rx="9" fill="${e.highlight ? "#eff6ff" : "#ffffff"}" stroke="${e.highlight ? "#60a5fa" : "#cbd5e1"}" stroke-width="1" />`);
+        edgeSvg.push(`<text x="${lx.toFixed(1)}" y="${(ly + 3.5).toFixed(1)}" text-anchor="middle" font-family="${mono}" font-size="10.5" font-weight="700" fill="${e.highlight ? "#1d4ed8" : "#1e293b"}">${escapeXmlAttr(e.label)}</text>`);
+      }
+    }
+
+    // Sommets
+    const nodeSvg = [];
+    for (const n of norm.nodes) {
+      const p = pos.get(n.id);
+      const d = dims.get(n.id);
+      if (!p || !d) continue;
+
+      let st = GT_ROLE_STYLES[n.role] || GT_ROLE_STYLES.neutral;
+      if (n.colorIndex !== null) {
+        st = GT_COLOR_PALETTE[Math.abs(n.colorIndex) % GT_COLOR_PALETTE.length];
+      } else if (n.color && /^#[0-9a-f]{3,8}$/i.test(n.color)) {
+        st = { fill: n.color, stroke: "#0f172a", text: "#0f172a" };
+      }
+
+      const isCircle = d.rx <= 24;
+      if (isCircle) {
+        nodeSvg.push(`<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${d.rx}" fill="${st.fill}" stroke="${st.stroke}" stroke-width="2.2" />`);
+        if (n.double) {
+          nodeSvg.push(`<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${d.rx - 4.5}" fill="none" stroke="${st.stroke}" stroke-width="1.3" />`);
+        }
+      } else {
+        const w = d.rx * 2;
+        const h = d.ry * 2;
+        nodeSvg.push(`<rect x="${(p.x - d.rx).toFixed(1)}" y="${(p.y - d.ry).toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" rx="22" fill="${st.fill}" stroke="${st.stroke}" stroke-width="2.2" />`);
+        if (n.double) {
+          nodeSvg.push(`<rect x="${(p.x - d.rx + 4).toFixed(1)}" y="${(p.y - d.ry + 4).toFixed(1)}" width="${(w - 8).toFixed(1)}" height="${(h - 8).toFixed(1)}" rx="18" fill="none" stroke="${st.stroke}" stroke-width="1.3" />`);
+        }
+      }
+
+      nodeSvg.push(`<text x="${p.x.toFixed(1)}" y="${(p.y + 4.5).toFixed(1)}" text-anchor="middle" font-family="${sans}" font-size="13" font-weight="700" fill="${st.text}">${escapeXmlAttr(n.label)}</text>`);
+
+      if (n.sublabel) {
+        const sw = Math.max(30, n.sublabel.length * 6.1 + 12);
+        const sy = p.y + d.ry + 12;
+        nodeSvg.push(`<rect x="${(p.x - sw / 2).toFixed(1)}" y="${(sy - 8.5).toFixed(1)}" width="${sw.toFixed(1)}" height="16" rx="8" fill="#f8fafc" stroke="${st.stroke}" stroke-opacity="0.45" stroke-width="1" />`);
+        nodeSvg.push(`<text x="${p.x.toFixed(1)}" y="${(sy + 3).toFixed(1)}" text-anchor="middle" font-family="${mono}" font-size="9.5" font-weight="700" fill="${st.text}">${escapeXmlAttr(n.sublabel)}</text>`);
+      }
+    }
+
+    // Légende optionnelle en bas
+    const legendSvg = [];
+    if (norm.legend.length) {
+      const ly = finalH - 22;
+      legendSvg.push(`<line x1="18" y1="${ly - 16}" x2="${svgW - 18}" y2="${ly - 16}" stroke="#e2e8f0" stroke-width="1" />`);
+      let lx = 26;
+      for (const item of norm.legend) {
+        const col = /^#[0-9a-f]{3,8}$/i.test(item.color) ? item.color : "#334155";
+        legendSvg.push(`<circle cx="${lx}" cy="${ly}" r="5.5" fill="${col}" />`);
+        legendSvg.push(`<text x="${lx + 11}" y="${ly + 3.5}" font-family="${sans}" font-size="11" font-weight="600" fill="#334155">${escapeXmlAttr(item.label)}</text>`);
+        lx += 28 + item.label.length * 6.4;
+      }
+    }
+
+    const titleSafe = escapeXmlAttr(norm.title);
+    return [
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${svgW} ${finalH}" width="${svgW}" height="${finalH}" role="img" aria-label="${titleSafe}" class="circuit-svg gt-svg">`,
+      `<defs>${[...customMarkers.values()].join("")}</defs>`,
+      `<rect x="0" y="0" width="${svgW}" height="${finalH}" rx="10" fill="#ffffff" />`,
+      ...edgeSvg,
+      ...nodeSvg,
+      ...legendSvg,
+      "</svg>",
+    ].join("");
+  }
+
+  function createTheoryGraphCard(spec) {
+    const norm = normalizeTheoryGraphSpec(spec);
+    const title = norm.title || "Graphe — Théorie des Graphes";
+    const hasNodes = norm.nodes.length > 0;
+    let currentLayout = norm.layout || "dag";
+    const jsonSource = JSON.stringify(spec, null, 2);
+
+    const card = document.createElement("div");
+    card.className = "viz-card mermaid-card circuit-card gt-card";
+
+    const head = document.createElement("div");
+    head.className = "viz-head";
+    const titles = document.createElement("div");
+    const hTitle = document.createElement("div");
+    hTitle.className = "viz-title";
+    hTitle.textContent = title;
+    const hSub = document.createElement("div");
+    hSub.className = "viz-subtitle";
+    hSub.textContent = hasNodes
+      ? `Théorie des Graphes · ${norm.directed ? "Orienté" : "Non orienté"} · ${norm.nodes.length} sommets · ${norm.edges.length} ${norm.directed ? "arcs" : "arêtes"}`
+      : "Théorie des Graphes";
+    titles.append(hTitle, hSub);
+
+    const actions = document.createElement("div");
+    actions.className = "viz-head-actions";
+    const layoutBtn = document.createElement("button");
+    layoutBtn.type = "button";
+    layoutBtn.className = "mermaid-act-pill";
+    layoutBtn.textContent = currentLayout === "circular" ? "Vue Niveaux" : "Vue Circulaire";
+
+    const expandBtn = document.createElement("button");
+    expandBtn.type = "button";
+    expandBtn.className = "mermaid-act-pill";
+    expandBtn.textContent = "Agrandir";
+
+    const codeBtn = document.createElement("button");
+    codeBtn.type = "button";
+    codeBtn.className = "mermaid-act-pill";
+    codeBtn.textContent = "Données";
+
+    const svgBtn = document.createElement("button");
+    svgBtn.type = "button";
+    svgBtn.className = "mermaid-act-pill";
+    svgBtn.textContent = "SVG";
+
+    const pngBtn = document.createElement("button");
+    pngBtn.type = "button";
+    pngBtn.className = "mermaid-act-pill";
+    pngBtn.textContent = "PNG";
+
+    if (hasNodes) {
+      actions.append(layoutBtn, expandBtn, codeBtn, svgBtn, pngBtn);
+    } else {
+      actions.append(codeBtn);
+    }
+    head.append(titles, actions);
+    card.appendChild(head);
+
+    const stage = document.createElement("div");
+    stage.className = "mermaid-stage circuit-stage gt-stage";
+    if (hasNodes) {
+      stage.innerHTML = renderTheoryGraphSvg(norm, currentLayout);
+    } else {
+      const fb = document.createElement("div");
+      fb.className = "mermaid-fallback";
+      fb.textContent = "Aucun sommet n'a été trouvé dans ce graphe. Clique sur « Données » pour inspecter le JSON ou demande à Sekou de le régénérer.";
+      stage.appendChild(fb);
+    }
+    card.appendChild(stage);
+
+    const touchHint = document.createElement("div");
+    touchHint.className = "diagram-touch-hint";
+    touchHint.textContent = "Glisse ↔ pour parcourir · Appuie sur le graphe pour zoomer";
+    if (hasNodes) card.appendChild(touchHint);
+
+    layoutBtn.addEventListener("click", () => {
+      currentLayout = currentLayout === "circular" ? "dag" : "circular";
+      layoutBtn.textContent = currentLayout === "circular" ? "Vue Niveaux" : "Vue Circulaire";
+      stage.innerHTML = renderTheoryGraphSvg(norm, currentLayout);
+    });
+
+    let tapStart = null;
+    stage.addEventListener("touchstart", (e) => {
+      const t = e.touches && e.touches[0];
+      tapStart = t ? { x: t.clientX, y: t.clientY } : null;
+    }, { passive: true });
+    stage.addEventListener("touchend", (e) => {
+      const t = e.changedTouches && e.changedTouches[0];
+      if (!tapStart || !t) return;
+      if (Math.hypot(t.clientX - tapStart.x, t.clientY - tapStart.y) < 10) {
+        openMermaidLightbox(stage.innerHTML, title);
+      }
+      tapStart = null;
+    }, { passive: true });
+
+    const sourceBox = document.createElement("pre");
+    sourceBox.className = "md-pre mermaid-source";
+    sourceBox.hidden = true;
+    const sourceCode = document.createElement("code");
+    sourceCode.textContent = jsonSource;
+    sourceBox.appendChild(sourceCode);
+    card.appendChild(sourceBox);
+
+    codeBtn.addEventListener("click", () => {
+      sourceBox.hidden = !sourceBox.hidden;
+      codeBtn.textContent = sourceBox.hidden ? "Données" : "Masquer";
+    });
+    expandBtn.addEventListener("click", () => openMermaidLightbox(stage.innerHTML, title));
+    svgBtn.addEventListener("click", () => {
+      const blob = new Blob([stage.innerHTML], { type: "image/svg+xml;charset=utf-8" });
+      const u = URL.createObjectURL(blob);
+      downloadDataUrl(u, "graphe_theorie_sekou.svg");
+      setTimeout(() => URL.revokeObjectURL(u), 1000);
+    });
+    pngBtn.addEventListener("click", () => exportSvgAsPng(stage.querySelector("svg"), "graphe_theorie_sekou.png"));
+
+    return card;
+  }
+
   window.SekouVisuals = {
     compileMathExpr,
     createChartCard,
@@ -4511,6 +5112,9 @@
     createPacketTracerCard,
     normalizeNetworkSpec,
     renderPacketTracerSvg,
+    createTheoryGraphCard,
+    normalizeTheoryGraphSpec,
+    renderTheoryGraphSvg,
     sanitizeMermaidCode,
     parseUseCaseModel,
     renderUseCaseSvg,
