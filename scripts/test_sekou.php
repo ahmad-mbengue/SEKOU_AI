@@ -628,5 +628,11 @@ $plUserOff = ['id' => 1, 'preferences_json' => ['enabled_plugins' => ['network_c
 $plResOff = PluginRegistry::runEnabledPlugins(null, $plUserOff, 'Calcule le réseau 192.168.10.45/26 et fais un quiz dessus.');
 assert_true(empty($plResOff['used_plugins']), 'PluginRegistry : respecte la désactivation utilisateur (0 plugin exécuté)');
 
+$plCircuitOn = PluginRegistry::runEnabledPlugins(null, ['id' => 1, 'preferences_json' => ['enabled_plugins' => ['digital_circuit' => true]]], 'Fais le branchement d’un compteur avec 3 bascules JK et une porte NAND.');
+assert_true(
+    !empty($plCircuitOn['used_plugins']) && ($plCircuitOn['used_plugins'][0]['id'] ?? '') === 'digital_circuit',
+    'Plugin Électronique Numérique : déclenché sur demande de branchement bascules/portes'
+);
+
 echo "\nRésultat : $passed réussi(s), $failed échoué(s).\n";
 exit($failed > 0 ? 1 : 0);

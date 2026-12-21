@@ -475,5 +475,80 @@ assertTrue(
   );
 }
 
+// 11. Moteur de schémas d'électronique numérique [[SEKOU_CIRCUIT]] (Compteur Johnson D_FF + toutes bascules & portes)
+{
+  const circContainer = new FakeElement("div");
+  const johnsonSpec = {
+    title: "Compteur Johnson 4 bits (Bascules D)",
+    components: [
+      { id: "U6", type: "CLOCK", label: "15 Hz", x: 1, y: 3 },
+      { id: "U5", type: "NOT", x: 1, y: 2 },
+      { id: "U1", type: "D_FF", x: 2, y: 2 },
+      { id: "U2", type: "D_FF", x: 3, y: 2 },
+      { id: "U3", type: "D_FF", x: 4, y: 2 },
+      { id: "U4", type: "D_FF", x: 5, y: 2 },
+      { id: "X1", type: "PROBE", label: "2.5 V", active: true, x: 2, y: 1 },
+      { id: "X2", type: "PROBE", label: "2.5 V", x: 3, y: 1 },
+      { id: "U7", type: "DCD_HEX", value: "1", x: 6, y: 1 },
+    ],
+    wires: [
+      { from: "U6.OUT", to: "U1.CLK" },
+      { from: "U6.OUT", to: "U2.CLK" },
+      { from: "U6.OUT", to: "U3.CLK" },
+      { from: "U6.OUT", to: "U4.CLK" },
+      { from: "U5.Y", to: "U1.D" },
+      { from: "U1.Q", to: "U2.D" },
+      { from: "U2.Q", to: "U3.D" },
+      { from: "U3.Q", to: "U4.D" },
+      { from: "U4.Q", to: "U5.A" },
+      { from: "U1.Q", to: "X1.IN" },
+      { from: "U2.Q", to: "X2.IN" },
+      { from: "U4.Q", to: "U7.D3" },
+      { from: "U1.Q", to: "U7.D0" },
+    ],
+  };
+  sandbox.SekouMarkdown.renderFormattedText(
+    circContainer,
+    `Schéma :\n\n[[SEKOU_CIRCUIT]]\n${JSON.stringify(johnsonSpec)}\n[[/SEKOU_CIRCUIT]]`,
+    true
+  );
+  const cStage = circContainer.findAll((el) => el.className.includes("circuit-stage"))[0];
+  const cSvg = cStage?.innerHTML || "";
+  assertTrue(
+    cSvg.includes("<svg") &&
+      cSvg.includes("D_FF") &&
+      cSvg.includes("NOT") &&
+      cSvg.includes("15 Hz") &&
+      cSvg.includes("DCD_HEX") &&
+      cSvg.includes("#dc2626"),
+    "Schéma [[SEKOU_CIRCUIT]] (Compteur Johnson D_FF + NOT + CLOCK + PROBE + DCD_HEX) rendu en SVG Multisim"
+  );
+
+  // Vérifie tous les composants de la photo 2 : JK_FF, T_FF, SR_FF, AND, NAND, OR, NOR, XOR, XNOR
+  const allGatesSvg = sandbox.SekouVisuals.renderDigitalCircuitSvg({
+    title: "Bibliothèque complète",
+    components: [
+      { id: "U8", type: "AND", x: 1, y: 1 },
+      { id: "U9", type: "OR", x: 2, y: 1 },
+      { id: "U10", type: "NOR", x: 3, y: 1 },
+      { id: "U11", type: "NAND", x: 4, y: 1 },
+      { id: "U15", type: "XOR", x: 5, y: 1 },
+      { id: "U16", type: "XNOR", x: 6, y: 1 },
+      { id: "U12", type: "JK_FF", x: 2, y: 2 },
+      { id: "U13", type: "T_FF", x: 4, y: 2 },
+      { id: "U14", type: "SR_FF", x: 6, y: 2 },
+    ],
+    wires: [
+      { from: "U8.Y", to: "U12.J" },
+      { from: "U12.Q", to: "U13.T" },
+      { from: "U13.~Q", to: "U14.S" },
+    ],
+  });
+  assertTrue(
+    ["AND2", "OR2", "NOR2", "NAND2", "XOR2", "XNOR2", "JK_FF", "T_FF", "SR_FF"].every((tok) => allGatesSvg.includes(tok)),
+    "Tous les composants (JK_FF, T_FF, SR_FF, AND, NAND, OR, NOR, XOR, XNOR) rendus proprement"
+  );
+}
+
 console.log(`\nRésultat Frontend : ${passed} réussi(s), ${failed} échoué(s).`);
 process.exit(failed > 0 ? 1 : 0);

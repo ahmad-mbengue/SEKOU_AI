@@ -1941,6 +1941,8 @@ function cleanTextForSpeech(t) {
   return String(t || "")
     .replace(/\[\[SEKOU_CHART\]\][\s\S]*?\[\[\/SEKOU_CHART\]\]/g, " ")
     .replace(/\[\[SEKOU_GRAPH\]\][\s\S]*?\[\[\/SEKOU_GRAPH\]\]/g, " ")
+    .replace(/\[\[SEKOU_QUIZ\]\][\s\S]*?\[\[\/SEKOU_QUIZ\]\]/g, " ")
+    .replace(/\[\[SEKOU_CIRCUIT\]\][\s\S]*?\[\[\/SEKOU_CIRCUIT\]\]/g, " ")
     .replace(/\[\[SEKOU_DIAGRAM\]\][\s\S]*?\[\[\/SEKOU_DIAGRAM\]\]/g, " ")
     .replace(/```mermaid[\s\S]*?```/gi, " ")
     .replace(/\[\[SEKOU_RENDERED_IMAGE:[^\]]+\]\]/g, " ")

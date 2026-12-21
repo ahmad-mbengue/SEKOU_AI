@@ -6,11 +6,13 @@ require_once __DIR__ . '/GitHubExplorerPlugin.php';
 require_once __DIR__ . '/WebReaderPlugin.php';
 require_once __DIR__ . '/QuizFlashcardsPlugin.php';
 require_once __DIR__ . '/ProExporterPlugin.php';
+require_once __DIR__ . '/DigitalCircuitPlugin.php';
 
 final class PluginRegistry {
     /** @return SekouPluginInterface[] */
     public static function all(): array {
         return [
+            new DigitalCircuitPlugin(),
             new NetworkCalcPlugin(),
             new GitHubExplorerPlugin(),
             new WebReaderPlugin(),

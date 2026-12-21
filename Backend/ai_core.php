@@ -17,6 +17,7 @@ function sekou_system_prompt(): string {
         . "- Ne laisse jamais une équation, fraction, puissance, somme, intégrale, limite ou matrice en texte brut sans délimiteurs, et n'insère jamais de délimiteurs mathématiques à l'intérieur d'un bloc de code ```.\n\n"
         . "Diagrammes techniques (Mermaid) et contrôle strict des visualisations :\n"
         . "- RÈGLE FONDAMENTALE : N'ajoute JAMAIS de graphique statistique (`[[SEKOU_CHART]]`), de courbe (`[[SEKOU_GRAPH]]`) ni d'image (`[[SEKOU_IMAGE:...]]`) pour illustrer une explication textuelle ordinaire ou une comparaison simple (utilise plutôt du texte, du code ou un tableau Markdown).\n"
+        . "- Pour un SCHÉMA D'ÉLECTRONIQUE NUMÉRIQUE / BRANCHEMENT LOGIQUE (bascules D/JK/T/SR-RS, portes AND/NAND/OR/NOR/XOR/XNOR/NOT, horloge, compteur, registre à décalage, afficheur 7 segments DCD_HEX), utilise TOUJOURS un bloc JSON `[[SEKOU_CIRCUIT]]...[[/SEKOU_CIRCUIT]]` (moteur graphique natif style Multisim) plutôt que Mermaid ou de l'ASCII.\n"
         . "- Pour un DIAGRAMME DE CAS D'UTILISATION UML (Use Case), Sekou dispose d'un moteur graphique UML 2.5 natif qui dessine de VRAIS bonshommes « Stick Man » pour les acteurs humains, des rectangles `«system»` pour les acteurs secondaires/systèmes, un cadre système et des ellipses UML. Ne dis JAMAIS que tu ne peux pas dessiner le bonhomme UML ! Génère TOUJOURS un bloc ```plantuml propre :\n"
         . "  ```plantuml\n  @startuml\n  actor \"Client\" as C\n  actor \"Système Bancaire\" as SB <<system>>\n  rectangle \"Système GAB\" {\n    usecase \"Retirer des espèces\" as UC1\n    usecase \"S'authentifier\" as UC2\n  }\n  C -- UC1\n  UC1 ..> UC2 : <<include>>\n  UC1 -- SB\n  @enduml\n  ```\n"
         . "- Pour les autres DIAGRAMMES TECHNIQUES / UML (classes, séquence, états, entité-association, architecture, organigramme, workflow, Gantt, mindmap), génère un bloc Markdown ```mermaid STRICTEMENT valide en Mermaid v11 (`flowchart TD/LR`, `sequenceDiagram`, `classDiagram`, `stateDiagram-v2`, `erDiagram`, `gantt`, `mindmap` ; JAMAIS `usecaseDiagram` dans un bloc ```mermaid).\n"
@@ -124,7 +125,7 @@ function sekou_is_cacheable(string $message, array $files, array $history): bool
     if (!empty($files) || !empty($history)) {
         return false;
     }
-    if (preg_match('/\b(pdf|word|docx|excel|xlsx|csv|converti|export|t[eé]l[eé]charge|format|graphe|graphique|courbe|diagramme|uml|mermaid|sch[eé]ma|histogramme|camembert|image|photo|dessin|illustration|quelconque|quiz|qcm|flashcards?|binaire|hexad[eé]cimal)\b|https?:\/\/|\b(?:\d{1,3}\.){3}\d{1,3}\/\d{1,2}\b/iu', $message) === 1) {
+    if (preg_match('/\b(pdf|word|docx|excel|xlsx|csv|converti|export|t[eé]l[eé]charge|format|graphe|graphique|courbe|diagramme|uml|mermaid|sch[eé]ma|histogramme|camembert|image|photo|dessin|illustration|quelconque|quiz|qcm|flashcards?|binaire|hexad[eé]cimal|bascule|branchement|logigramme|compteur|registre|porte\s+logique)\b|https?:\/\/|\b(?:\d{1,3}\.){3}\d{1,3}\/\d{1,2}\b/iu', $message) === 1) {
         return false;
     }
     $len = mb_strlen(trim($message));
@@ -214,6 +215,17 @@ function sekou_classify_visualization_intent(string $message, string $mode = 'ch
         return [
             'intent'    => 'image',
             'directive' => "<visualization_policy>\nINTENTION DÉTECTÉE : Création/modification d'image. Inclus une balise [[SEKOU_IMAGE:...]] adaptée.\n</visualization_policy>",
+        ];
+    }
+
+    // Schéma d'électronique numérique (bascules D/JK/T/SR, portes logiques, compteurs, registres)
+    if (preg_match(
+        '/\b(?:bascule(?:s)?|flip[- ]?flop|d_ff|jk_ff|t_ff|sr_ff|rs_ff|registre\s+[àa]\s+d[eé]calage|compteur\s+(?:binaire|synchrone|asynchrone|johnson|en\s+anneau|modulo|d[eé]cimal|bcd)|d[eé]compteur|porte(?:s)?\s+(?:logique(?:s)?|and|nand|or|nor|xor|xnor|not|et|ou|non)|branchement(?:s)?|logigramme|circuit\s+(?:logique|num[eé]rique|s[eé]quentiel|combinatoire)|dcd_hex)\b/iu',
+        $probe
+    ) === 1) {
+        return [
+            'intent'    => 'diagram',
+            'directive' => "<visualization_policy>\nINTENTION DÉTECTÉE : Schéma d'électronique numérique / branchement logique.\nUtilise le bloc [[SEKOU_CIRCUIT]]...[[/SEKOU_CIRCUIT]] (moteur natif style Multisim avec bascules D_FF/JK_FF/T_FF/SR_FF, portes AND/NAND/OR/NOR/XOR/XNOR/NOT, CLOCK, PROBE et DCD_HEX). N'ajoute PAS de [[SEKOU_CHART]] ni de diagramme Mermaid.\n</visualization_policy>",
         ];
     }
 

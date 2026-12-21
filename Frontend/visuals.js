@@ -2776,6 +2776,594 @@
     return card;
   }
 
+  // ===== 7. Moteur natif de Schémas d'Électronique Numérique (style Multisim / IEEE) =====
+  let circuitSeq = 0;
+
+  function normalizeCircuitCompType(rawType) {
+    const t = String(rawType || "").trim().toUpperCase().replace(/[\s-]+/g, "_");
+    if (t === "D" || t === "D_FF" || t === "DFF" || t === "BASCULE_D" || t === "FLIPFLOP_D") return "D_FF";
+    if (t === "JK" || t === "JK_FF" || t === "JKFF" || t === "BASCULE_JK") return "JK_FF";
+    if (t === "T" || t === "T_FF" || t === "TFF" || t === "BASCULE_T") return "T_FF";
+    if (t === "SR" || t === "RS" || t === "SR_FF" || t === "RS_FF" || t === "SRFF" || t === "RSFF" || t === "BASCULE_SR" || t === "BASCULE_RS") return "SR_FF";
+    if (t === "NOT" || t === "INV" || t === "INVERTER" || t === "NON") return "NOT";
+    if (t.startsWith("NAND") || t === "NON_ET") return "NAND";
+    if (t.startsWith("AND") || t === "ANALOG_AND" || t === "ET") return "AND";
+    if (t.startsWith("XNOR") || t === "NXOR") return "XNOR";
+    if (t.startsWith("XOR") || t === "OU_EXCLUSIF") return "XOR";
+    if (t.startsWith("NOR") || t === "NON_OU") return "NOR";
+    if (t.startsWith("OR") || t === "OU") return "OR";
+    if (t === "CLOCK" || t === "CLK" || t === "HORLOGE" || t === "PULSE") return "CLOCK";
+    if (t === "PROBE" || t === "LED" || t === "LAMP" || t === "SONDE" || t === "OUTPUT") return "PROBE";
+    if (t === "DCD_HEX" || t === "7SEG" || t === "SEG7" || t === "HEX" || t === "DISPLAY" || t === "AFFICHEUR") return "DCD_HEX";
+    if (t === "VCC" || t === "HIGH" || t === "ONE" || t === "1" || t === "+5V") return "VCC";
+    if (t === "GND" || t === "LOW" || t === "ZERO" || t === "0") return "GND";
+    if (t === "INPUT" || t === "IN" || t === "SWITCH" || t === "ENTREE") return "INPUT";
+    return t || "D_FF";
+  }
+
+  function normalizeCircuitPin(compType, rawPin) {
+    const p = String(rawPin || "").trim().toUpperCase().replace(/\s+/g, "");
+    if (["D_FF", "JK_FF", "T_FF", "SR_FF"].includes(compType)) {
+      if (p === "~Q" || p === "QBAR" || p === "Q_BAR" || p === "QN" || p === "NOTQ" || p === "NOT_Q" || p === "/Q" || p === "Q'" || p === "Q_N") return "~Q";
+      if (p === "Q" || p === "OUT") return "Q";
+      if (p === "CLK" || p === "CLOCK" || p === "CP" || p === "H" || p === "CK") return "CLK";
+      if (p === "SET" || p === "PRE" || p === "PR" || p === "PRESET" || p === "S_BAR") return "SET";
+      if (p === "RESET" || p === "RST" || p === "CLR" || p === "CLEAR" || p === "R_BAR") return "RESET";
+      if (compType === "D_FF" && (p === "D" || p === "IN" || p === "A")) return "D";
+      if (compType === "JK_FF" && (p === "J" || p === "K")) return p;
+      if (compType === "T_FF" && (p === "T" || p === "IN")) return "T";
+      if (compType === "SR_FF" && (p === "S" || p === "R")) return p;
+      return p;
+    }
+    if (["NOT", "AND", "NAND", "OR", "NOR", "XOR", "XNOR"].includes(compType)) {
+      if (p === "Y" || p === "OUT" || p === "Q" || p === "Z" || p === "S") return "Y";
+      if (p === "A" || p === "IN" || p === "IN1" || p === "I1" || p === "1") return "A";
+      if (p === "B" || p === "IN2" || p === "I2" || p === "2") return "B";
+      if (p === "C" || p === "IN3" || p === "I3" || p === "3") return "C";
+      if (p === "D" || p === "IN4" || p === "I4" || p === "4") return "D";
+      return "A";
+    }
+    if (compType === "CLOCK" || compType === "VCC" || compType === "GND" || compType === "INPUT") return "OUT";
+    if (compType === "PROBE") return "IN";
+    if (compType === "DCD_HEX") {
+      if (p === "D3" || p === "MSB" || p === "B3" || p === "3" || p === "D" || p === "IN3") return "D3";
+      if (p === "D2" || p === "B2" || p === "2" || p === "C" || p === "IN2") return "D2";
+      if (p === "D1" || p === "B1" || p === "1" || p === "B" || p === "IN1") return "D1";
+      if (p === "D0" || p === "LSB" || p === "B0" || p === "0" || p === "A" || p === "IN0") return "D0";
+      return "D0";
+    }
+    return p;
+  }
+
+  function renderSevenSegmentSvg(cx, cy, valStr) {
+    const ch = String(valStr ?? "0").trim().toUpperCase().charAt(0) || "0";
+    // Segments : a(top), b(tr), c(br), d(bot), e(bl), f(tl), g(mid)
+    const map = {
+      "0": "abcdef", "1": "bc", "2": "abged", "3": "abgcd", "4": "fgbc",
+      "5": "afgcd", "6": "afgecd", "7": "abc", "8": "abcdefg", "9": "abfgcd",
+      "A": "abcefg", "B": "fgecd", "C": "afed", "D": "bgecd", "E": "afged", "F": "afge",
+    };
+    const active = map[ch] || "abcdef";
+    const on = "#ef4444";
+    const off = "#271418";
+    const segs = [
+      ["a", cx - 12, cy - 26, 24, 4.2],
+      ["b", cx + 11, cy - 22, 4.2, 20],
+      ["c", cx + 11, cy + 2, 4.2, 20],
+      ["d", cx - 12, cy + 22, 24, 4.2],
+      ["e", cx - 15.2, cy + 2, 4.2, 20],
+      ["f", cx - 15.2, cy - 22, 4.2, 20],
+      ["g", cx - 12, cy - 2, 24, 4.2],
+    ];
+    return segs
+      .map(([k, x, y, w, h]) => `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w}" height="${h}" rx="1.6" fill="${active.includes(k) ? on : off}" />`)
+      .join("");
+  }
+
+  function renderDigitalCircuitSvg(spec) {
+    const rawComps = Array.isArray(spec?.components) ? spec.components : [];
+    const rawWires = Array.isArray(spec?.wires) ? spec.wires : [];
+
+    // 1. Normalisation & auto-placement sur grille si x/y omis
+    let autoCol = 1;
+    const comps = new Map();
+    const compList = [];
+    for (const rc of rawComps) {
+      if (!rc || !rc.id) continue;
+      const id = String(rc.id).trim();
+      const type = normalizeCircuitCompType(rc.type);
+      const rawTypeLabel = String(rc.type_label || rc.rawType || "").trim();
+      let gx = Number(rc.x);
+      let gy = Number(rc.y);
+      if (!Number.isFinite(gx) || gx <= 0) {
+        gx = autoCol++;
+      }
+      if (!Number.isFinite(gy) || gy <= 0) {
+        if (type === "PROBE" || type === "DCD_HEX") gy = 1;
+        else if (type === "CLOCK" || type === "VCC" || type === "GND") gy = 3;
+        else gy = 2;
+      }
+      const c = {
+        id,
+        type,
+        displayType: rawTypeLabel || (type === "SR_FF" && /RS/i.test(String(rc.type || "")) ? "RS_FF" : type),
+        label: rc.label !== undefined ? String(rc.label) : "",
+        value: rc.value !== undefined ? String(rc.value) : "0",
+        active: Boolean(rc.active),
+        gx,
+        gy,
+        usedPins: new Set(),
+        pins: {},
+      };
+      comps.set(id, c);
+      compList.push(c);
+    }
+
+    // Normalise les fils et repère les broches réellement câblées (ex: 3e entrée de porte ou CLK sur SR_FF)
+    const wires = [];
+    for (const rw of rawWires) {
+      if (!rw || !rw.from || !rw.to) continue;
+      const [fId, fPinRaw] = String(rw.from).split(".");
+      const [tId, tPinRaw] = String(rw.to).split(".");
+      const fc = comps.get(String(fId || "").trim());
+      const tc = comps.get(String(tId || "").trim());
+      if (!fc || !tc) continue;
+      const fPin = normalizeCircuitPin(fc.type, fPinRaw || "OUT");
+      const tPin = normalizeCircuitPin(tc.type, tPinRaw || "IN");
+      fc.usedPins.add(fPin);
+      tc.usedPins.add(tPin);
+      wires.push({ fromId: fc.id, fromPin: fPin, toId: tc.id, toPin: tPin, label: String(rw.label || "") });
+    }
+
+    // Coordonnées pixels sur la grille Multisim
+    const minGx = compList.length ? Math.min(...compList.map((c) => c.gx)) : 1;
+    const minGy = compList.length ? Math.min(...compList.map((c) => c.gy)) : 1;
+    const maxGx = compList.length ? Math.max(...compList.map((c) => c.gx)) : 4;
+    const maxGy = compList.length ? Math.max(...compList.map((c) => c.gy)) : 3;
+
+    const colStep = 168;
+    const rowStep = 148;
+    const padLeft = 96;
+    const padTop = 76;
+
+    const gridToX = (gx) => padLeft + (gx - minGx) * colStep;
+    const gridToY = (gy) => padTop + (gy - minGy) * rowStep;
+
+    const svgW = Math.max(540, padLeft + (maxGx - minGx) * colStep + 130);
+    const bottomWireAllowance = Math.max(70, Math.min(140, wires.length * 6 + 44));
+    const svgH = Math.max(300, padTop + (maxGy - minGy) * rowStep + bottomWireAllowance);
+
+    // 2. Calcul exact des coordonnées de broches + rendu des symboles Multisim/IEEE
+    const compSvg = [];
+    const ink = "#111827";
+    const mono = "ui-monospace, SFMono-Regular, Consolas, monospace";
+    const sans = "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
+
+    for (const c of compList) {
+      const cx = gridToX(c.gx);
+      const cy = gridToY(c.gy);
+      c.cx = cx;
+      c.cy = cy;
+
+      if (["D_FF", "JK_FF", "T_FF", "SR_FF"].includes(c.type)) {
+        const isSR = c.type === "SR_FF";
+        const hasSrClk = isSR && c.usedPins.has("CLK");
+        const hasSrSetRst = isSR && (c.usedPins.has("SET") || c.usedPins.has("RESET"));
+        const w = 78;
+        const h = isSR && !hasSrClk && !hasSrSetRst ? 68 : 92;
+        const x0 = cx - w / 2;
+        const y0 = cy - h / 2;
+        const stub = 18;
+        c.bbox = { x0, y0, x1: x0 + w, y1: y0 + h };
+
+        compSvg.push(`<rect x="${x0}" y="${y0}" width="${w}" height="${h}" fill="#ffffff" stroke="${ink}" stroke-width="1.5" />`);
+        // Identifiant U1 en haut à droite + type D_FF / JK_FF / T_FF / SR_FF en bas à droite
+        compSvg.push(`<text x="${x0 + w + 4}" y="${y0 - 4}" font-family="${sans}" font-size="12" font-weight="700" fill="${ink}">${escapeXmlAttr(c.id)}</text>`);
+        compSvg.push(`<text x="${x0 + w + 4}" y="${y0 + h + 13}" font-family="${mono}" font-size="11" font-weight="600" fill="#334155">${escapeXmlAttr(c.displayType)}</text>`);
+
+        // Broches SET / RESET (toujours sur D/JK/T, optionnel sur SR)
+        if (!isSR || hasSrSetRst) {
+          c.pins.SET = { x: cx, y: y0 - stub, dir: "up" };
+          c.pins.RESET = { x: cx, y: y0 + h + stub, dir: "down" };
+          compSvg.push(`<line x1="${cx}" y1="${y0}" x2="${cx}" y2="${y0 - stub}" stroke="${ink}" stroke-width="1.3" />`);
+          compSvg.push(`<line x1="${cx}" y1="${y0 + h}" x2="${cx}" y2="${y0 + h + stub}" stroke="${ink}" stroke-width="1.3" />`);
+          compSvg.push(`<text x="${cx}" y="${y0 + 13}" text-anchor="middle" font-family="${mono}" font-size="9.5" fill="${ink}">SET</text>`);
+          compSvg.push(`<text x="${cx}" y="${y0 + h - 6}" text-anchor="middle" font-family="${mono}" font-size="9.5" fill="${ink}">RESET</text>`);
+        }
+
+        // Broches de sortie Q et ~Q (avec bulle d'inversion o)
+        const qY = cy - 16;
+        const qnY = cy + 16;
+        c.pins.Q = { x: x0 + w + stub, y: qY, dir: "right" };
+        c.pins["~Q"] = { x: x0 + w + stub, y: qnY, dir: "right" };
+        compSvg.push(`<line x1="${x0 + w}" y1="${qY}" x2="${x0 + w + stub}" y2="${qY}" stroke="${ink}" stroke-width="1.3" />`);
+        compSvg.push(`<circle cx="${x0 + w + 3.5}" cy="${qnY}" r="3.5" fill="#ffffff" stroke="${ink}" stroke-width="1.3" />`);
+        compSvg.push(`<line x1="${x0 + w + 7}" y1="${qnY}" x2="${x0 + w + stub}" y2="${qnY}" stroke="${ink}" stroke-width="1.3" />`);
+        compSvg.push(`<text x="${x0 + w - 7}" y="${qY + 3.5}" text-anchor="end" font-family="${mono}" font-size="10.5" fill="${ink}">Q</text>`);
+        compSvg.push(`<text x="${x0 + w - 7}" y="${qnY + 3.5}" text-anchor="end" font-family="${mono}" font-size="10.5" fill="${ink}">~Q</text>`);
+
+        // Broches d'entrée à gauche selon le type de bascule
+        const drawLeftPin = (pinName, py, isClk = false) => {
+          c.pins[pinName] = { x: x0 - stub, y: py, dir: "left" };
+          compSvg.push(`<line x1="${x0 - stub}" y1="${py}" x2="${x0}" y2="${py}" stroke="${ink}" stroke-width="1.3" />`);
+          if (isClk) {
+            compSvg.push(`<polyline points="${x0},${py - 5} ${x0 + 7},${py} ${x0},${py + 5}" fill="none" stroke="${ink}" stroke-width="1.3" />`);
+            compSvg.push(`<text x="${x0 + 10}" y="${py + 3.5}" font-family="${mono}" font-size="10" fill="${ink}">CLK</text>`);
+          } else {
+            compSvg.push(`<text x="${x0 + 7}" y="${py + 3.5}" font-family="${mono}" font-size="10.5" fill="${ink}">${pinName}</text>`);
+          }
+        };
+
+        if (c.type === "D_FF") {
+          drawLeftPin("D", cy - 16, false);
+          drawLeftPin("CLK", cy + 16, true);
+        } else if (c.type === "T_FF") {
+          drawLeftPin("T", cy - 16, false);
+          drawLeftPin("CLK", cy + 16, true);
+        } else if (c.type === "JK_FF") {
+          drawLeftPin("J", cy - 22, false);
+          drawLeftPin("CLK", cy, true);
+          drawLeftPin("K", cy + 22, false);
+        } else {
+          if (hasSrClk) {
+            drawLeftPin("S", cy - 22, false);
+            drawLeftPin("CLK", cy, true);
+            drawLeftPin("R", cy + 22, false);
+          } else {
+            drawLeftPin("S", cy - 16, false);
+            drawLeftPin("R", cy + 16, false);
+          }
+        }
+      } else if (c.type === "NOT") {
+        c.bbox = { x0: cx - 22, y0: cy - 16, x1: cx + 22, y1: cy + 16 };
+        c.pins.A = { x: cx - 34, y: cy, dir: "left" };
+        c.pins.Y = { x: cx + 34, y: cy, dir: "right" };
+        compSvg.push(`<line x1="${cx - 34}" y1="${cy}" x2="${cx - 18}" y2="${cy}" stroke="${ink}" stroke-width="1.4" />`);
+        compSvg.push(`<polygon points="${cx - 18},${cy - 14} ${cx + 12},${cy} ${cx - 18},${cy + 14}" fill="#ffffff" stroke="${ink}" stroke-width="1.5" stroke-linejoin="round" />`);
+        compSvg.push(`<circle cx="${cx + 15.8}" cy="${cy}" r="3.6" fill="#ffffff" stroke="${ink}" stroke-width="1.4" />`);
+        compSvg.push(`<line x1="${cx + 19.4}" y1="${cy}" x2="${cx + 34}" y2="${cy}" stroke="${ink}" stroke-width="1.4" />`);
+        compSvg.push(`<text x="${cx}" y="${cy - 20}" text-anchor="middle" font-family="${sans}" font-size="11.5" font-weight="700" fill="${ink}">${escapeXmlAttr(c.id)}</text>`);
+        compSvg.push(`<text x="${cx}" y="${cy + 27}" text-anchor="middle" font-family="${mono}" font-size="10.5" font-weight="600" fill="#334155">NOT</text>`);
+      } else if (["AND", "NAND", "OR", "NOR", "XOR", "XNOR"].includes(c.type)) {
+        const hasBubble = c.type === "NAND" || c.type === "NOR" || c.type === "XNOR";
+        const isOrFamily = c.type === "OR" || c.type === "NOR" || c.type === "XOR" || c.type === "XNOR";
+        const isXor = c.type === "XOR" || c.type === "XNOR";
+        const hasC = c.usedPins.has("C");
+        const hasD = c.usedPins.has("D");
+        const inPins = hasD ? ["A", "B", "C", "D"] : (hasC ? ["A", "B", "C"] : ["A", "B"]);
+        const inYs = inPins.length === 2
+          ? [cy - 10, cy + 10]
+          : (inPins.length === 3 ? [cy - 12, cy, cy + 12] : [cy - 14, cy - 5, cy + 5, cy + 14]);
+
+        c.bbox = { x0: cx - 26, y0: cy - 20, x1: cx + 28, y1: cy + 20 };
+        inPins.forEach((pn, idx) => {
+          const py = inYs[idx];
+          c.pins[pn] = { x: cx - 38, y: py, dir: "left" };
+          const xEnd = isOrFamily ? (cx - 17) : (cx - 20);
+          compSvg.push(`<line x1="${cx - 38}" y1="${py}" x2="${xEnd}" y2="${py}" stroke="${ink}" stroke-width="1.4" />`);
+        });
+
+        if (isOrFamily) {
+          compSvg.push(`<path d="M ${cx - 22} ${cy - 18} Q ${cx - 11} ${cy} ${cx - 22} ${cy + 18} L ${cx - 3} ${cy + 18} Q ${cx + 15} ${cy + 18} ${cx + 22} ${cy} Q ${cx + 15} ${cy - 18} ${cx - 3} ${cy - 18} Z" fill="#ffffff" stroke="${ink}" stroke-width="1.5" stroke-linejoin="round" />`);
+          if (isXor) {
+            compSvg.push(`<path d="M ${cx - 27} ${cy - 18} Q ${cx - 16} ${cy} ${cx - 27} ${cy + 18}" fill="none" stroke="${ink}" stroke-width="1.5" stroke-linecap="round" />`);
+          }
+        } else {
+          compSvg.push(`<path d="M ${cx - 20} ${cy - 18} L ${cx - 1} ${cy - 18} A 18 18 0 0 1 ${cx - 1} ${cy + 18} L ${cx - 20} ${cy + 18} Z" fill="#ffffff" stroke="${ink}" stroke-width="1.5" stroke-linejoin="round" />`);
+        }
+
+        const outStart = isOrFamily ? (cx + 22) : (cx + 17);
+        if (hasBubble) {
+          compSvg.push(`<circle cx="${outStart + 3.8}" cy="${cy}" r="3.6" fill="#ffffff" stroke="${ink}" stroke-width="1.4" />`);
+          compSvg.push(`<line x1="${outStart + 7.4}" y1="${cy}" x2="${cx + 38}" y2="${cy}" stroke="${ink}" stroke-width="1.4" />`);
+        } else {
+          compSvg.push(`<line x1="${outStart}" y1="${cy}" x2="${cx + 38}" y2="${cy}" stroke="${ink}" stroke-width="1.4" />`);
+        }
+        c.pins.Y = { x: cx + 38, y: cy, dir: "right" };
+        compSvg.push(`<text x="${cx}" y="${cy - 24}" text-anchor="middle" font-family="${sans}" font-size="11.5" font-weight="700" fill="${ink}">${escapeXmlAttr(c.id)}</text>`);
+        compSvg.push(`<text x="${cx}" y="${cy + 31}" text-anchor="middle" font-family="${mono}" font-size="10.5" font-weight="600" fill="#334155">${escapeXmlAttr(c.type + (inPins.length > 1 ? String(inPins.length) : ""))}</text>`);
+      } else if (c.type === "CLOCK") {
+        c.bbox = { x0: cx - 18, y0: cy - 12, x1: cx + 18, y1: cy + 12 };
+        c.pins.OUT = { x: cx + 32, y: cy, dir: "right" };
+        compSvg.push(`<rect x="${cx - 18}" y="${cy - 12}" width="36" height="24" rx="2" fill="#ffffff" stroke="${ink}" stroke-width="1.5" />`);
+        compSvg.push(`<polyline points="${cx - 13},${cy + 5} ${cx - 13},${cy - 5} ${cx - 5},${cy - 5} ${cx - 5},${cy + 5} ${cx + 3},${cy + 5} ${cx + 3},${cy - 5} ${cx + 11},${cy - 5} ${cx + 11},${cy + 5}" fill="none" stroke="${ink}" stroke-width="1.4" />`);
+        compSvg.push(`<line x1="${cx + 18}" y1="${cy}" x2="${cx + 32}" y2="${cy}" stroke="${ink}" stroke-width="1.4" />`);
+        compSvg.push(`<text x="${cx}" y="${cy - 17}" text-anchor="middle" font-family="${sans}" font-size="11.5" font-weight="700" fill="${ink}">${escapeXmlAttr(c.id)}</text>`);
+        compSvg.push(`<text x="${cx}" y="${cy + 26}" text-anchor="middle" font-family="${sans}" font-size="11" font-weight="600" fill="#334155">${escapeXmlAttr(c.label || "1 Hz")}</text>`);
+      } else if (c.type === "PROBE") {
+        c.bbox = { x0: cx - 14, y0: cy - 14, x1: cx + 14, y1: cy + 14 };
+        c.pins.IN = { x: cx, y: cy + 26, dir: "down" };
+        if (c.active) {
+          // Rayons lumineux rouges style sonde allumée Multisim (X1)
+          const rays = [0, 45, 90, 135, 180, 225, 270, 315];
+          rays.forEach((deg) => {
+            if (deg === 90) return; // bas réservé à la broche
+            const rad = (deg * Math.PI) / 180;
+            const r1 = 12, r2 = 19;
+            compSvg.push(`<line x1="${(cx + Math.cos(rad) * r1).toFixed(1)}" y1="${(cy + Math.sin(rad) * r1).toFixed(1)}" x2="${(cx + Math.cos(rad) * r2).toFixed(1)}" y2="${(cy + Math.sin(rad) * r2).toFixed(1)}" stroke="#ef4444" stroke-width="1.4" stroke-linecap="round" />`);
+          });
+          compSvg.push(`<circle cx="${cx}" cy="${cy}" r="10" fill="#ef4444" stroke="#b91c1c" stroke-width="1.5" />`);
+        } else {
+          compSvg.push(`<circle cx="${cx}" cy="${cy}" r="10" fill="#ffffff" stroke="${ink}" stroke-width="1.5" />`);
+        }
+        compSvg.push(`<line x1="${cx}" y1="${cy + 10}" x2="${cx}" y2="${cy + 26}" stroke="${ink}" stroke-width="1.4" />`);
+        compSvg.push(`<text x="${cx - 4}" y="${cy - 17}" text-anchor="middle" font-family="${sans}" font-size="12" font-weight="700" fill="${ink}">${escapeXmlAttr(c.id)}</text>`);
+        if (c.label) {
+          compSvg.push(`<text x="${cx + 16}" y="${cy + 4}" font-family="${sans}" font-size="11" font-weight="600" fill="#334155">${escapeXmlAttr(c.label)}</text>`);
+        }
+      } else if (c.type === "DCD_HEX") {
+        const w = 66, h = 84;
+        const x0 = cx - w / 2, y0 = cy - h / 2;
+        c.bbox = { x0, y0, x1: x0 + w, y1: y0 + h };
+        compSvg.push(`<rect x="${x0}" y="${y0}" width="${w}" height="${h}" rx="3" fill="#09090b" stroke="#94a3b8" stroke-width="2.5" />`);
+        compSvg.push(renderSevenSegmentSvg(cx, cy, c.value));
+        const pinXs = [cx - 21, cx - 7, cx + 7, cx + 21];
+        ["D3", "D2", "D1", "D0"].forEach((pn, idx) => {
+          const px = pinXs[idx];
+          c.pins[pn] = { x: px, y: y0 + h + 18, dir: "down" };
+          compSvg.push(`<line x1="${px}" y1="${y0 + h}" x2="${px}" y2="${y0 + h + 18}" stroke="${ink}" stroke-width="1.4" />`);
+        });
+        compSvg.push(`<text x="${cx}" y="${y0 - 8}" text-anchor="middle" font-family="${sans}" font-size="12" font-weight="700" fill="${ink}">${escapeXmlAttr(c.id)}</text>`);
+        compSvg.push(`<text x="${x0 + w + 6}" y="${cy + 4}" font-family="${mono}" font-size="11" font-weight="600" fill="#334155">DCD_HEX</text>`);
+      } else {
+        // VCC / GND / INPUT
+        c.bbox = { x0: cx - 20, y0: cy - 12, x1: cx + 20, y1: cy + 12 };
+        c.pins.OUT = { x: cx + 30, y: cy, dir: "right" };
+        const txt = c.type === "VCC" ? (c.label || "+5V (1)") : (c.type === "GND" ? (c.label || "GND (0)") : (c.label || c.id));
+        compSvg.push(`<rect x="${cx - 22}" y="${cy - 12}" width="44" height="24" rx="5" fill="#f8fafc" stroke="${ink}" stroke-width="1.4" />`);
+        compSvg.push(`<text x="${cx}" y="${cy + 4}" text-anchor="middle" font-family="${mono}" font-size="10.5" font-weight="700" fill="${ink}">${escapeXmlAttr(txt)}</text>`);
+        compSvg.push(`<line x1="${cx + 22}" y1="${cy}" x2="${cx + 30}" y2="${cy}" stroke="${ink}" stroke-width="1.4" />`);
+      }
+    }
+
+    // 3. Routage orthogonal Manhattan rouge (style Multisim) avec rails dédiés sans collision
+    const wireSvg = [];
+    const wireColor = "#dc2626";
+    const junctionPoints = new Map();
+    const recordPoint = (x, y) => {
+      const k = `${Math.round(x)},${Math.round(y)}`;
+      junctionPoints.set(k, { x, y, count: (junctionPoints.get(k)?.count || 0) + 1 });
+    };
+
+    const drawPoly = (pts) => {
+      const str = pts.map((p) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(" ");
+      wireSvg.push(`<polyline points="${str}" fill="none" stroke="${wireColor}" stroke-width="1.65" stroke-linejoin="round" stroke-linecap="round" />`);
+    };
+
+    // Calcule les limites verticales de la rangée principale de bascules pour placer les couloirs haut/bas proprement
+    const ffComps = compList.filter((c) => ["D_FF", "JK_FF", "T_FF", "SR_FF"].includes(c.type));
+    const mainRowY = ffComps.length ? ffComps[0].cy : gridToY(2);
+    const upperLaneBase = mainRowY - 68;
+    const lowerLaneBase = mainRowY + 72;
+
+    let upperTrackIdx = 0;
+    let lowerTrackIdx = 0;
+
+    // Groupe les fils partant d'une même horloge pour dessiner un bus d'horloge propre avec nœuds de jonction
+    const clkBySource = new Map();
+    const otherWires = [];
+    for (const w of wires) {
+      const fc = comps.get(w.fromId);
+      const tc = comps.get(w.toId);
+      if (fc?.type === "CLOCK" && w.toPin === "CLK") {
+        if (!clkBySource.has(w.fromId)) clkBySource.set(w.fromId, []);
+        clkBySource.get(w.fromId).push(w);
+      } else {
+        otherWires.push(w);
+      }
+    }
+
+    // 3A. Bus d'horloge (ligne horizontale rouge continue en bas + montées verticales vers chaque CLK)
+    for (const [clkId, clkWires] of clkBySource.entries()) {
+      const clkComp = comps.get(clkId);
+      const srcPin = clkComp?.pins.OUT;
+      if (!srcPin) continue;
+      const busY = srcPin.y;
+      const targets = clkWires
+        .map((w) => ({ w, p: comps.get(w.toId)?.pins[w.toPin] }))
+        .filter((t) => Boolean(t.p))
+        .sort((a, b) => a.p.x - b.p.x);
+      if (!targets.length) continue;
+
+      const maxTx = Math.max(...targets.map((t) => t.p.x - 10));
+      drawPoly([[srcPin.x, busY], [maxTx, busY]]);
+      targets.forEach((t, idx) => {
+        const tapX = t.p.x - 10;
+        drawPoly([[tapX, busY], [tapX, t.p.y], [t.p.x, t.p.y]]);
+        if (idx < targets.length - 1) {
+          recordPoint(tapX, busY);
+          recordPoint(tapX, busY); // garantit le point de jonction rouge au T
+        }
+      });
+    }
+
+    // 3B. Autres connexions (étage-à-étage, sondes, boucles de rétroaction, bus DCD_HEX)
+    for (const w of otherWires) {
+      const fc = comps.get(w.fromId);
+      const tc = comps.get(w.toId);
+      const p1 = fc?.pins[w.fromPin];
+      const p2 = tc?.pins[w.toPin];
+      if (!p1 || !p2) continue;
+
+      recordPoint(p1.x, p1.y);
+      recordPoint(p2.x, p2.y);
+
+      // Cas 1 : sonde PROBE juste au-dessus d'une sortie Q / Y
+      if (tc.type === "PROBE") {
+        const tapX = p1.x + 12;
+        if (Math.abs(p2.x - tapX) < 60) {
+          drawPoly([[p1.x, p1.y], [p2.x, p1.y], [p2.x, p2.y]]);
+          recordPoint(p2.x, p1.y);
+        } else {
+          const laneY = upperLaneBase - (upperTrackIdx++) * 10;
+          drawPoly([[p1.x, p1.y], [tapX, p1.y], [tapX, laneY], [p2.x, laneY], [p2.x, p2.y]]);
+        }
+        continue;
+      }
+
+      // Cas 2 : liaison vers l'afficheur 7 segments DCD_HEX (routage propre par couloir bas ou haut sans couper les bascules)
+      if (tc.type === "DCD_HEX") {
+        const tapX = p1.x + 10 + (lowerTrackIdx % 2) * 5;
+        const laneY = lowerLaneBase + (lowerTrackIdx++) * 12;
+        drawPoly([[p1.x, p1.y], [tapX, p1.y], [tapX, laneY], [p2.x, laneY], [p2.x, p2.y]]);
+        recordPoint(tapX, p1.y);
+        continue;
+      }
+
+      // Cas 3 : entrée verticale SET / RESET
+      if (w.toPin === "SET" || w.toPin === "RESET") {
+        const laneY = w.toPin === "SET"
+          ? Math.min(p2.y - 10, upperLaneBase - (upperTrackIdx++) * 10)
+          : Math.max(p2.y + 10, lowerLaneBase + (lowerTrackIdx++) * 11);
+        const exitX = p1.x + 10;
+        drawPoly([[p1.x, p1.y], [exitX, p1.y], [exitX, laneY], [p2.x, laneY], [p2.x, p2.y]]);
+        continue;
+      }
+
+      // Cas 4 : connexion directe gauche -> droite dans des colonnes voisines
+      if (p2.x > p1.x + 4 && Math.abs(tc.gx - fc.gx) <= 1.2 && Math.abs(tc.gy - fc.gy) <= 0.6) {
+        if (Math.abs(p1.y - p2.y) <= 2) {
+          drawPoly([[p1.x, p1.y], [p2.x, p2.y]]);
+        } else {
+          const midX = (p1.x + p2.x) / 2;
+          drawPoly([[p1.x, p1.y], [midX, p1.y], [midX, p2.y], [p2.x, p2.y]]);
+        }
+        continue;
+      }
+
+      // Cas 5 : boucle de rétroaction droite -> gauche (ex: U4.Q -> U5.A) via couloir supérieur dégagé
+      if (p2.x <= p1.x + 4) {
+        const laneY = upperLaneBase - (upperTrackIdx++) * 11;
+        const exitX = p1.x + 12;
+        const entryX = p2.x - 14;
+        drawPoly([[p1.x, p1.y], [exitX, p1.y], [exitX, laneY], [entryX, laneY], [entryX, p2.y], [p2.x, p2.y]]);
+        continue;
+      }
+
+      // Cas 6 : connexion longue gauche -> droite sautant des composants -> couloir bas ou haut dégagé
+      const laneY = p1.y >= mainRowY
+        ? lowerLaneBase + (lowerTrackIdx++) * 11
+        : upperLaneBase - (upperTrackIdx++) * 11;
+      const exitX = p1.x + 12;
+      const entryX = p2.x - 12;
+      drawPoly([[p1.x, p1.y], [exitX, p1.y], [exitX, laneY], [entryX, laneY], [entryX, p2.y], [p2.x, p2.y]]);
+    }
+
+    // Points de jonction rouges aux embranchements (>= 2 fils)
+    const dotSvg = [];
+    for (const pt of junctionPoints.values()) {
+      if (pt.count >= 2) {
+        dotSvg.push(`<circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="2.9" fill="${wireColor}" />`);
+      }
+    }
+
+    const patId = `sekou-cgrid-${++circuitSeq}`;
+    const titleSafe = escapeXmlAttr(String(spec?.title || "Schéma numérique"));
+    return [
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${svgW} ${svgH}" width="${svgW}" height="${svgH}" role="img" aria-label="${titleSafe}" class="circuit-svg">`,
+      `<defs><pattern id="${patId}" width="12" height="12" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="0.85" fill="#94a3b8" opacity="0.7" /></pattern></defs>`,
+      `<rect x="0" y="0" width="${svgW}" height="${svgH}" rx="8" fill="#ffffff" />`,
+      `<rect x="0" y="0" width="${svgW}" height="${svgH}" rx="8" fill="url(#${patId})" />`,
+      ...compSvg,
+      ...wireSvg,
+      ...dotSvg,
+      "</svg>",
+    ].join("");
+  }
+
+  function createDigitalCircuitCard(spec) {
+    const title = String(spec?.title || "Schéma d'électronique numérique");
+    const svgMarkup = renderDigitalCircuitSvg(spec);
+    const jsonSource = JSON.stringify(spec, null, 2);
+
+    const card = document.createElement("div");
+    card.className = "viz-card mermaid-card circuit-card";
+
+    const head = document.createElement("div");
+    head.className = "viz-head";
+    const titles = document.createElement("div");
+    const hTitle = document.createElement("div");
+    hTitle.className = "viz-title";
+    hTitle.textContent = title;
+    const hSub = document.createElement("div");
+    hSub.className = "viz-subtitle";
+    hSub.textContent = "Électronique Numérique · Schéma Multisim / IEEE";
+    titles.append(hTitle, hSub);
+
+    const actions = document.createElement("div");
+    actions.className = "viz-head-actions";
+    const expandBtn = document.createElement("button");
+    expandBtn.type = "button";
+    expandBtn.className = "mermaid-act-pill";
+    expandBtn.textContent = "Agrandir";
+
+    const codeBtn = document.createElement("button");
+    codeBtn.type = "button";
+    codeBtn.className = "mermaid-act-pill";
+    codeBtn.textContent = "Netlist";
+
+    const svgBtn = document.createElement("button");
+    svgBtn.type = "button";
+    svgBtn.className = "mermaid-act-pill";
+    svgBtn.textContent = "SVG";
+
+    const pngBtn = document.createElement("button");
+    pngBtn.type = "button";
+    pngBtn.className = "mermaid-act-pill";
+    pngBtn.textContent = "PNG";
+
+    actions.append(expandBtn, codeBtn, svgBtn, pngBtn);
+    head.append(titles, actions);
+    card.appendChild(head);
+
+    const stage = document.createElement("div");
+    stage.className = "mermaid-stage circuit-stage";
+    stage.innerHTML = svgMarkup;
+    card.appendChild(stage);
+
+    const touchHint = document.createElement("div");
+    touchHint.className = "diagram-touch-hint";
+    touchHint.textContent = "Glisse ↔ pour parcourir · Appuie sur le schéma pour zoomer";
+    card.appendChild(touchHint);
+
+    let tapStart = null;
+    stage.addEventListener("touchstart", (e) => {
+      const t = e.touches && e.touches[0];
+      tapStart = t ? { x: t.clientX, y: t.clientY } : null;
+    }, { passive: true });
+    stage.addEventListener("touchend", (e) => {
+      const t = e.changedTouches && e.changedTouches[0];
+      if (!tapStart || !t) return;
+      if (Math.hypot(t.clientX - tapStart.x, t.clientY - tapStart.y) < 10) {
+        openMermaidLightbox(stage.innerHTML, title);
+      }
+      tapStart = null;
+    }, { passive: true });
+
+    const sourceBox = document.createElement("pre");
+    sourceBox.className = "md-pre mermaid-source";
+    sourceBox.hidden = true;
+    const sourceCode = document.createElement("code");
+    sourceCode.textContent = jsonSource;
+    sourceBox.appendChild(sourceCode);
+    card.appendChild(sourceBox);
+
+    codeBtn.addEventListener("click", () => {
+      sourceBox.hidden = !sourceBox.hidden;
+      codeBtn.textContent = sourceBox.hidden ? "Netlist" : "Masquer";
+    });
+    expandBtn.addEventListener("click", () => openMermaidLightbox(stage.innerHTML, title));
+    svgBtn.addEventListener("click", () => {
+      const blob = new Blob([stage.innerHTML], { type: "image/svg+xml;charset=utf-8" });
+      const u = URL.createObjectURL(blob);
+      downloadDataUrl(u, "schema_numerique_sekou.svg");
+      setTimeout(() => URL.revokeObjectURL(u), 1000);
+    });
+    pngBtn.addEventListener("click", () => exportSvgAsPng(stage.querySelector("svg"), "schema_numerique_sekou.png"));
+
+    return card;
+  }
+
   window.SekouVisuals = {
     compileMathExpr,
     createChartCard,
@@ -2784,6 +3372,8 @@
     createUseCaseCard,
     createPlantUmlCard,
     createQuizCard,
+    createDigitalCircuitCard,
+    renderDigitalCircuitSvg,
     sanitizeMermaidCode,
     parseUseCaseModel,
     renderUseCaseSvg,

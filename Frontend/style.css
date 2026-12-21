@@ -1750,6 +1750,16 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
   justify-content: space-between;
   gap: 10px;
 }
+.circuit-card {
+  width: min(820px, 100%);
+}
+.circuit-stage {
+  background: #ffffff !important;
+  padding: 10px !important;
+}
+.circuit-svg {
+  border-radius: 8px;
+}
 
 /* ==========================================================================
    ERGONOMIE MOBILE COMPLÈTE (<= 768px & <= 640px) — 0 impact sur PC >= 900px
