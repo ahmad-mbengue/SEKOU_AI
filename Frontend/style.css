@@ -334,7 +334,8 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
 .msg.bot { position: relative; align-self: flex-start; max-width: 100%; padding-left: 42px; }
 .msg.bot::before {
   content: ""; position: absolute; left: 0; top: 0; width: 30px; height: 30px;
-  background: url("logo-mark.svg") center / contain no-repeat;
+  background: url("logo-mark.png") center / contain no-repeat;
+  border-radius: 7px;
 }
 .msg-actions {
   display: flex; align-items: center; gap: 4px;
