@@ -3613,6 +3613,839 @@
     return card;
   }
 
+  // ===== MOTEUR GRAPHIQUE NATIF CISCO PACKET TRACER (Topologies Réseaux & CLI IOS) =====
+  let ptSeq = 0;
+
+  function normalizePtDeviceType(rawType, idHint = "", modelHint = "") {
+    const t = String(rawType || "").trim().toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+    const m = String(modelHint || "").trim().toUpperCase();
+    const idU = String(idHint || "").trim().toUpperCase();
+    const combined = `${t} ${m}`;
+
+    if (/(?:L3|LAYER_?3|MULTILAYER|MLS|3560|3650|3750|3850|9300)/.test(combined)) return "L3_SWITCH";
+    if (/(?:FIREWALL|ASA|FORTI|PFSENSE|FW|SECURITY)/.test(combined)) return "FIREWALL";
+    if (/(?:ROUTER|ROUTEUR|ISR|2911|2901|1941|1841|2811|4321|4331|GATEWAY|GW)/.test(combined)) return "ROUTER";
+    if (/(?:SWITCH|COMMUTATEUR|2960|2950|CATALYST)/.test(combined)) return "SWITCH";
+    if (/(?:CLOUD|INTERNET|ISP|WAN|FAI)/.test(combined)) return "CLOUD";
+    if (/(?:^|_)(?:AP|WAP|WIFI|WI_FI|WIRELESS|ACCESS_POINT|WLC|BORNE)/.test(combined)) return "AP";
+    if (/(?:SERVER|SERVEUR|DHCP|DNS|WEB|HTTP|MAIL|FTP|SYSLOG|RADIUS|TFTP|NTP)/.test(combined)) return "SERVER";
+    if (/(?:LAPTOP|PORTABLE|NOTEBOOK)/.test(combined)) return "LAPTOP";
+    if (/(?:PHONE|VOIP|IP_PHONE|TELEPHONE|7960)/.test(combined)) return "PHONE";
+    if (/(?:PRINTER|IMPRIMANTE)/.test(combined)) return "PRINTER";
+    if (/(?:HUB|CONCENTRATEUR)/.test(combined)) return "HUB";
+    if (/(?:PC|HOST|CLIENT|WORKSTATION|POSTE|ORDINATEUR|END_DEVICE|TERMINAL)/.test(combined)) return "PC";
+
+    // Secours par préfixe d'identifiant (R1, SW1, MLS1, ASA1, SRV1, PC0, AP1, CLOUD)
+    if (/^(?:MLS|L3|SWL3)/.test(idU)) return "L3_SWITCH";
+    if (/^(?:FW|ASA)/.test(idU)) return "FIREWALL";
+    if (/^R\d+$|^RT\d*$|^ROUTER/.test(idU)) return "ROUTER";
+    if (/^SW\d*$|^S\d+$|^SWITCH/.test(idU)) return "SWITCH";
+    if (/^(?:ISP|WAN|CLOUD|INT)/.test(idU)) return "CLOUD";
+    if (/^(?:AP|WIFI|WAP)\d*$/.test(idU)) return "AP";
+    if (/^(?:SRV|SERV|DNS|DHCP|WEB|FTP)/.test(idU)) return "SERVER";
+    if (/^(?:LAP|NB|PORT)\d*/.test(idU)) return "LAPTOP";
+    if (/^(?:PH|VOIP|TEL)\d*/.test(idU)) return "PHONE";
+    if (/^(?:PRN|PRT)\d*/.test(idU)) return "PRINTER";
+    return "PC";
+  }
+
+  function normalizePtCableType(rawCable) {
+    const c = String(rawCable || "").trim().toLowerCase().replace(/[\s-]+/g, "_");
+    if (c.includes("serial") || c.includes("dce") || c.includes("dte") || c.includes("wan") || c.includes("s0")) return "serial";
+    if (c.includes("cross") || c.includes("crois")) return "crossover";
+    if (c.includes("fiber") || c.includes("fibre") || c.includes("optic") || c.includes("sfp")) return "fiber";
+    if (c.includes("console") || c.includes("rs232") || c.includes("rollover")) return "console";
+    if (c.includes("wire") || c.includes("wifi") || c.includes("wi_fi") || c.includes("sans_fil") || c.includes("radio")) return "wireless";
+    return "straight";
+  }
+
+  function normalizePtStatus(rawStatus) {
+    const s = String(rawStatus || "up").trim().toLowerCase();
+    if (s === "down" || s === "off" || s === "red" || s === "shutdown" || s === "err") return "down";
+    if (s === "stp" || s === "orange" || s === "amber" || s === "blocking" || s === "listening" || s === "learning") return "stp";
+    return "up";
+  }
+
+  function normalizeNetworkSpec(rawSpec) {
+    let s = rawSpec && typeof rawSpec === "object" ? rawSpec : {};
+    if (!Array.isArray(s.devices)) {
+      if (s.topology && typeof s.topology === "object") s = s.topology;
+      else if (s.network && typeof s.network === "object") s = s.network;
+    }
+
+    const title = String(s.title || s.name || s.topology_name || "Topologie Cisco Packet Tracer").trim();
+
+    // Extraction tolérante des équipements
+    const rawDevs = [];
+    const primaryList = s.devices || s.nodes || s.equipments || s.hosts || s.components;
+    if (Array.isArray(primaryList)) {
+      rawDevs.push(...primaryList);
+    } else if (primaryList && typeof primaryList === "object") {
+      Object.entries(primaryList).forEach(([k, v]) => {
+        if (v && typeof v === "object") rawDevs.push({ id: v.id || k, ...v });
+      });
+    }
+
+    const groupedAliases = [
+      [s.clouds, "CLOUD"],
+      [s.firewalls, "FIREWALL"],
+      [s.routers, "ROUTER"],
+      [s.switches, "SWITCH"],
+      [s.servers, "SERVER"],
+      [s.pcs || s.clients || s.endpoints, "PC"],
+      [s.access_points || s.aps, "AP"],
+    ];
+    for (const [grp, defType] of groupedAliases) {
+      if (Array.isArray(grp)) {
+        grp.forEach((item) => {
+          if (item && typeof item === "object") rawDevs.push({ type: defType, ...item });
+        });
+      }
+    }
+
+    let seqId = 1;
+    const devices = [];
+    for (const rd of rawDevs) {
+      if (!rd || typeof rd !== "object") continue;
+      const id = String(rd.id || rd.hostname || rd.name || `DEV${seqId++}`).trim();
+      const model = String(rd.model || rd.hardware || "").trim();
+      const rawType = String(rd.type || rd.device_type || rd.kind || rd.role || "").trim();
+      const type = normalizePtDeviceType(rawType, id, model);
+      const pos = rd.position || rd.pos || {};
+      const gx = Number(rd.x ?? pos.x ?? rd.col ?? rd.column);
+      const gy = Number(rd.y ?? pos.y ?? rd.row);
+      const label = String(rd.label || rd.hostname || id).trim();
+      const ip = String(rd.ip || rd.ip_address || rd.address || "").trim();
+      const vlan = String(rd.vlan || "").trim();
+      devices.push({
+        id,
+        type,
+        model,
+        label,
+        ip,
+        vlan,
+        x: Number.isFinite(gx) ? gx : NaN,
+        y: Number.isFinite(gy) ? gy : NaN,
+      });
+    }
+
+    // Quantification pixels -> grille si x/y > 16
+    const finiteXs = devices.map((d) => d.x).filter(Number.isFinite);
+    const finiteYs = devices.map((d) => d.y).filter(Number.isFinite);
+    const quantize = (vals, tol = 36) => {
+      const sorted = [...vals].sort((a, b) => a - b);
+      const buckets = [];
+      for (const v of sorted) {
+        if (!buckets.length || Math.abs(v - buckets[buckets.length - 1]) > tol) buckets.push(v);
+      }
+      return (v) => {
+        let bestIdx = 0;
+        let bestDist = Infinity;
+        buckets.forEach((b, idx) => {
+          const dist = Math.abs(v - b);
+          if (dist < bestDist) {
+            bestDist = dist;
+            bestIdx = idx;
+          }
+        });
+        return bestIdx + 1;
+      };
+    };
+    if (finiteXs.length && Math.max(...finiteXs) > 16) {
+      const mx = quantize(finiteXs);
+      devices.forEach((d) => {
+        if (Number.isFinite(d.x)) d.x = mx(d.x);
+      });
+    }
+    if (finiteYs.length && Math.max(...finiteYs) > 12) {
+      const my = quantize(finiteYs);
+      devices.forEach((d) => {
+        if (Number.isFinite(d.y)) d.y = my(d.y);
+      });
+    }
+
+    // Auto-layout hiérarchique Packet Tracer (Cloud -> Firewall/Router -> Switch/L3/AP -> PC/Laptop/Server/Phone) + anti-collision
+    const defaultRowForType = (t) => {
+      if (t === "CLOUD") return 1;
+      if (t === "FIREWALL" || t === "ROUTER") return 1;
+      if (t === "L3_SWITCH" || t === "SWITCH" || t === "HUB" || t === "AP") return 2;
+      return 3;
+    };
+    const rowCols = {};
+    const occupied = new Set();
+    for (const d of devices) {
+      if (!Number.isFinite(d.y) || d.y <= 0) d.y = defaultRowForType(d.type);
+      const rk = Math.round(d.y);
+      if (!Number.isFinite(d.x) || d.x <= 0) {
+        rowCols[rk] = (rowCols[rk] || 0) + 1;
+        d.x = rowCols[rk];
+      }
+      while (occupied.has(`${Math.round(d.x * 2)},${Math.round(d.y * 2)}`)) {
+        d.x += 1;
+      }
+      occupied.add(`${Math.round(d.x * 2)},${Math.round(d.y * 2)}`);
+    }
+
+    // Extraction tolérante des liens / câbles
+    const rawLinks = Array.isArray(s.links) ? s.links
+      : (Array.isArray(s.connections) ? s.connections
+        : (Array.isArray(s.cables) ? s.cables
+          : (Array.isArray(s.edges) ? s.edges
+            : (Array.isArray(s.wires) ? s.wires : []))));
+
+    const links = [];
+    for (const rl of rawLinks) {
+      if (!rl || typeof rl !== "object") continue;
+      const fromEp = normalizeCircuitEndpoint(rl.from ?? rl.source ?? rl.src ?? rl.a, rl.from_port ?? rl.fromPort ?? rl.source_port ?? rl.src_port ?? rl.port_a ?? "");
+      const toEp = normalizeCircuitEndpoint(rl.to ?? rl.target ?? rl.dst ?? rl.b, rl.to_port ?? rl.toPort ?? rl.target_port ?? rl.dst_port ?? rl.port_b ?? "");
+      if (!fromEp || !toEp) continue;
+      const cableRaw = rl.cable ?? rl.type ?? rl.media ?? rl.link_type ?? (
+        /^(?:s|se|serial)\d/i.test(fromEp.pin) || /^(?:s|se|serial)\d/i.test(toEp.pin) ? "serial" : "straight"
+      );
+      links.push({
+        from: fromEp.id,
+        fromPort: fromEp.pin,
+        to: toEp.id,
+        toPort: toEp.pin,
+        cable: normalizePtCableType(cableRaw),
+        label: String(rl.label || rl.network || rl.subnet || rl.vlan || "").trim(),
+        status: normalizePtStatus(rl.status || rl.state || "up"),
+        dce: String(rl.dce || "").trim().toLowerCase(),
+      });
+    }
+
+    // Extraction des zones VLAN / Sous-réseaux
+    const rawZones = Array.isArray(s.zones) ? s.zones
+      : (Array.isArray(s.subnets) ? s.subnets
+        : (Array.isArray(s.vlans) ? s.vlans : []));
+    const zones = rawZones
+      .filter((z) => z && typeof z === "object" && Array.isArray(z.devices || z.members || z.nodes))
+      .map((z) => ({
+        label: String(z.label || z.name || z.title || "Zone").trim(),
+        color: String(z.color || "#dbeafe").trim(),
+        devices: (z.devices || z.members || z.nodes).map((id) => String(id).trim()).filter(Boolean),
+      }));
+
+    // Extraction des configurations CLI Cisco IOS
+    const configs = {};
+    const rawCfg = s.configs || s.cli || s.ios_configs || s.configurations;
+    if (rawCfg && typeof rawCfg === "object" && !Array.isArray(rawCfg)) {
+      Object.entries(rawCfg).forEach(([k, v]) => {
+        if (typeof v === "string" && v.trim()) {
+          configs[String(k).trim()] = v.trim();
+        } else if (Array.isArray(v) && v.length) {
+          configs[String(k).trim()] = v.map(String).join("\n").trim();
+        }
+      });
+    } else if (Array.isArray(rawCfg)) {
+      rawCfg.forEach((item) => {
+        if (item && typeof item === "object") {
+          const k = String(item.device || item.id || item.hostname || "").trim();
+          const v = Array.isArray(item.commands) ? item.commands.join("\n") : String(item.config || item.cli || "");
+          if (k && v.trim()) configs[k] = v.trim();
+        }
+      });
+    }
+    // Supporte aussi device.config embarqué directement sur un équipement
+    for (const rd of rawDevs) {
+      if (rd && typeof rd === "object" && (rd.config || rd.cli)) {
+        const k = String(rd.id || rd.hostname || rd.name || "").trim();
+        const v = Array.isArray(rd.config || rd.cli) ? (rd.config || rd.cli).join("\n") : String(rd.config || rd.cli);
+        if (k && v.trim() && !configs[k]) configs[k] = v.trim();
+      }
+    }
+
+    return { title, devices, links, zones, configs };
+  }
+
+  function renderPtDeviceIconSvg(type, cx, cy) {
+    const ciscoBlue = "#1565c0";
+    const ciscoLight = "#38bdf8";
+    const ciscoTop = "#1e88e5";
+    const ciscoDark = "#0d47a1";
+
+    if (type === "ROUTER") {
+      // Cylindre bleu Cisco classique + 4 flèches blanches croisées
+      return [
+        `<g class="pt-icon pt-router">`,
+        `<path d="M ${cx - 26} ${cy - 8} L ${cx - 26} ${cy + 12} A 26 11 0 0 0 ${cx + 26} ${cy + 12} L ${cx + 26} ${cy - 8} Z" fill="${ciscoBlue}" stroke="${ciscoDark}" stroke-width="1.4" />`,
+        `<ellipse cx="${cx}" cy="${cy - 8}" rx="26" ry="11" fill="${ciscoTop}" stroke="${ciscoDark}" stroke-width="1.4" />`,
+        // 4 flèches blanches sur le dessus du cylindre
+        `<path d="M ${cx - 14} ${cy - 13} L ${cx - 3} ${cy - 9} M ${cx - 3} ${cy - 9} L ${cx - 8} ${cy - 9} M ${cx - 3} ${cy - 9} L ${cx - 6} ${cy - 13}" stroke="#ffffff" stroke-width="1.7" fill="none" stroke-linecap="round" stroke-linejoin="round" />`,
+        `<path d="M ${cx + 14} ${cy - 3} L ${cx + 3} ${cy - 7} M ${cx + 3} ${cy - 7} L ${cx + 8} ${cy - 7} M ${cx + 3} ${cy - 7} L ${cx + 6} ${cy - 3}" stroke="#ffffff" stroke-width="1.7" fill="none" stroke-linecap="round" stroke-linejoin="round" />`,
+        `<path d="M ${cx - 14} ${cy - 3} L ${cx - 3} ${cy - 7} M ${cx - 14} ${cy - 3} L ${cx - 9} ${cy - 3} M ${cx - 14} ${cy - 3} L ${cx - 11} ${cy - 7}" stroke="#ffffff" stroke-width="1.7" fill="none" stroke-linecap="round" stroke-linejoin="round" />`,
+        `<path d="M ${cx + 14} ${cy - 13} L ${cx + 3} ${cy - 9} M ${cx + 14} ${cy - 13} L ${cx + 9} ${cy - 13} M ${cx + 14} ${cy - 13} L ${cx + 11} ${cy - 9}" stroke="#ffffff" stroke-width="1.7" fill="none" stroke-linecap="round" stroke-linejoin="round" />`,
+        `</g>`,
+      ].join("");
+    }
+
+    if (type === "SWITCH" || type === "L3_SWITCH") {
+      // Pavé isométrique bleu Cisco (L2 = 4 flèches horizontales, L3 = étoile + cercle central)
+      const isL3 = type === "L3_SWITCH";
+      const topFace = `<polygon points="${cx - 28},${cy - 4} ${cx - 16},${cy - 16} ${cx + 28},${cy - 16} ${cx + 16},${cy - 4}" fill="${ciscoTop}" stroke="${ciscoDark}" stroke-width="1.3" stroke-linejoin="round" />`;
+      const frontFace = `<rect x="${cx - 28}" y="${cy - 4}" width="44" height="18" fill="${ciscoBlue}" stroke="${ciscoDark}" stroke-width="1.3" />`;
+      const rightFace = `<polygon points="${cx + 16},${cy - 4} ${cx + 28},${cy - 16} ${cx + 28},${cy + 2} ${cx + 16},${cy + 14}" fill="${ciscoDark}" stroke="${ciscoDark}" stroke-width="1.3" stroke-linejoin="round" />`;
+      const symbols = isL3
+        ? [
+            `<circle cx="${cx - 6}" cy="${cy + 5}" r="5" fill="none" stroke="#ffffff" stroke-width="1.6" />`,
+            `<line x1="${cx - 18}" y1="${cy + 5}" x2="${cx - 11}" y2="${cy + 5}" stroke="#ffffff" stroke-width="1.6" />`,
+            `<line x1="${cx - 1}" y1="${cy + 5}" x2="${cx + 6}" y2="${cy + 5}" stroke="#ffffff" stroke-width="1.6" />`,
+            `<line x1="${cx - 6}" y1="${cy - 2}" x2="${cx - 6}" y2="${cy}" stroke="#ffffff" stroke-width="1.6" />`,
+            `<line x1="${cx - 6}" y1="${cy + 10}" x2="${cx - 6}" y2="${cy + 13}" stroke="#ffffff" stroke-width="1.6" />`,
+            `<text x="${cx + 2}" y="${cy - 7}" font-family="ui-monospace,monospace" font-size="7.5" font-weight="800" fill="#ffffff">L3</text>`,
+          ].join("")
+        : [
+            `<path d="M ${cx - 20} ${cy + 1} L ${cx + 6} ${cy + 1} M ${cx + 2} ${cy - 2} L ${cx + 6} ${cy + 1} L ${cx + 2} ${cy + 4}" stroke="#ffffff" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round" />`,
+            `<path d="M ${cx + 8} ${cy + 9} L ${cx - 18} ${cy + 9} M ${cx - 14} ${cy + 6} L ${cx - 18} ${cy + 9} L ${cx - 14} ${cy + 12}" stroke="#ffffff" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round" />`,
+          ].join("");
+      return `<g class="pt-icon pt-switch">${topFace}${frontFace}${rightFace}${symbols}</g>`;
+    }
+
+    if (type === "FIREWALL") {
+      // Mur de briques rouge Cisco ASA + bouclier
+      return [
+        `<g class="pt-icon pt-firewall">`,
+        `<rect x="${cx - 24}" y="${cy - 16}" width="48" height="32" rx="3" fill="#b91c1c" stroke="#7f1d1d" stroke-width="1.5" />`,
+        `<line x1="${cx - 24}" y1="${cy - 5}" x2="${cx + 24}" y2="${cy - 5}" stroke="#fecaca" stroke-width="1.2" />`,
+        `<line x1="${cx - 24}" y1="${cy + 6}" x2="${cx + 24}" y2="${cy + 6}" stroke="#fecaca" stroke-width="1.2" />`,
+        `<line x1="${cx - 8}" y1="${cy - 16}" x2="${cx - 8}" y2="${cy - 5}" stroke="#fecaca" stroke-width="1.2" />`,
+        `<line x1="${cx + 8}" y1="${cy - 16}" x2="${cx + 8}" y2="${cy - 5}" stroke="#fecaca" stroke-width="1.2" />`,
+        `<line x1="${cx}" y1="${cy - 5}" x2="${cx}" y2="${cy + 6}" stroke="#fecaca" stroke-width="1.2" />`,
+        `<line x1="${cx - 10}" y1="${cy + 6}" x2="${cx - 10}" y2="${cy + 16}" stroke="#fecaca" stroke-width="1.2" />`,
+        `<line x1="${cx + 10}" y1="${cy + 6}" x2="${cx + 10}" y2="${cy + 16}" stroke="#fecaca" stroke-width="1.2" />`,
+        `<path d="M ${cx} ${cy - 11} C ${cx + 6} ${cy - 4} ${cx + 5} ${cy + 4} ${cx} ${cy + 9} C ${cx - 5} ${cy + 4} ${cx - 6} ${cy - 4} ${cx} ${cy - 11} Z" fill="#fbbf24" stroke="#7f1d1d" stroke-width="1" />`,
+        `</g>`,
+      ].join("");
+    }
+
+    if (type === "CLOUD") {
+      return [
+        `<g class="pt-icon pt-cloud">`,
+        `<path d="M ${cx - 22} ${cy + 10} C ${cx - 32} ${cy + 10} ${cx - 34} ${cy - 4} ${cx - 22} ${cy - 6} C ${cx - 20} ${cy - 19} ${cx - 2} ${cy - 22} ${cx + 6} ${cy - 12} C ${cx + 18} ${cy - 16} ${cx + 30} ${cy - 6} ${cx + 26} ${cy + 4} C ${cx + 32} ${cy + 10} ${cx + 24} ${cy + 14} ${cx + 16} ${cy + 14} L ${cx - 18} ${cy + 14} C ${cx - 21} ${cy + 14} ${cx - 22} ${cy + 12} ${cx - 22} ${cy + 10} Z" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.8" stroke-linejoin="round" />`,
+        `<text x="${cx}" y="${cy + 3}" text-anchor="middle" font-family="system-ui,sans-serif" font-size="9.5" font-weight="700" fill="#0369a1">WAN</text>`,
+        `</g>`,
+      ].join("");
+    }
+
+    if (type === "AP") {
+      return [
+        `<g class="pt-icon pt-ap">`,
+        `<line x1="${cx - 12}" y1="${cy - 4}" x2="${cx - 12}" y2="${cy - 18}" stroke="#334155" stroke-width="2" stroke-linecap="round" />`,
+        `<line x1="${cx + 12}" y1="${cy - 4}" x2="${cx + 12}" y2="${cy - 18}" stroke="#334155" stroke-width="2" stroke-linecap="round" />`,
+        `<path d="M ${cx - 7} ${cy - 16} Q ${cx} ${cy - 22} ${cx + 7} ${cy - 16}" fill="none" stroke="#0284c7" stroke-width="1.5" stroke-linecap="round" />`,
+        `<path d="M ${cx - 4} ${cy - 12} Q ${cx} ${cy - 16} ${cx + 4} ${cy - 12}" fill="none" stroke="#0284c7" stroke-width="1.5" stroke-linecap="round" />`,
+        `<rect x="${cx - 22}" y="${cy - 4}" width="44" height="16" rx="4" fill="#1e88e5" stroke="#0d47a1" stroke-width="1.4" />`,
+        `<circle cx="${cx - 13}" cy="${cy + 4}" r="2" fill="#22c55e" />`,
+        `<circle cx="${cx - 6}" cy="${cy + 4}" r="2" fill="#38bdf8" />`,
+        `<rect x="${cx + 2}" y="${cy + 2}" width="14" height="4" rx="1" fill="#e0f2fe" />`,
+        `</g>`,
+      ].join("");
+    }
+
+    if (type === "SERVER") {
+      return [
+        `<g class="pt-icon pt-server">`,
+        `<rect x="${cx - 16}" y="${cy - 21}" width="32" height="42" rx="3" fill="#334155" stroke="#0f172a" stroke-width="1.5" />`,
+        `<rect x="${cx - 12}" y="${cy - 16}" width="24" height="6" rx="1" fill="#475569" stroke="#94a3b8" stroke-width="0.7" />`,
+        `<rect x="${cx - 12}" y="${cy - 7}" width="24" height="6" rx="1" fill="#475569" stroke="#94a3b8" stroke-width="0.7" />`,
+        `<rect x="${cx - 12}" y="${cy + 2}" width="24" height="6" rx="1" fill="#475569" stroke="#94a3b8" stroke-width="0.7" />`,
+        `<circle cx="${cx + 8}" cy="${cy - 13}" r="1.7" fill="#22c55e" />`,
+        `<circle cx="${cx + 8}" cy="${cy - 4}" r="1.7" fill="#38bdf8" />`,
+        `<circle cx="${cx + 8}" cy="${cy + 5}" r="1.7" fill="#22c55e" />`,
+        `<line x1="${cx - 10}" y1="${cy + 14}" x2="${cx + 10}" y2="${cy + 14}" stroke="#94a3b8" stroke-width="1.3" />`,
+        `</g>`,
+      ].join("");
+    }
+
+    if (type === "LAPTOP") {
+      return [
+        `<g class="pt-icon pt-laptop">`,
+        `<rect x="${cx - 18}" y="${cy - 16}" width="36" height="22" rx="2.5" fill="#1e293b" stroke="#0f172a" stroke-width="1.4" />`,
+        `<rect x="${cx - 15}" y="${cy - 13}" width="30" height="16" rx="1" fill="${ciscoLight}" />`,
+        `<polygon points="${cx - 24},${cy + 13} ${cx - 18},${cy + 6} ${cx + 18},${cy + 6} ${cx + 24},${cy + 13}" fill="#94a3b8" stroke="#334155" stroke-width="1.3" stroke-linejoin="round" />`,
+        `</g>`,
+      ].join("");
+    }
+
+    if (type === "PHONE") {
+      return [
+        `<g class="pt-icon pt-phone">`,
+        `<rect x="${cx - 16}" y="${cy - 12}" width="32" height="26" rx="4" fill="#1e3a8a" stroke="#0f172a" stroke-width="1.4" />`,
+        `<rect x="${cx - 11}" y="${cy - 8}" width="22" height="9" rx="1.5" fill="#bae6fd" />`,
+        `<rect x="${cx - 10}" y="${cy + 4}" width="20" height="7" rx="1" fill="#64748b" />`,
+        `<path d="M ${cx - 18} ${cy - 14} Q ${cx} ${cy - 22} ${cx + 18} ${cy - 14}" fill="none" stroke="#1e293b" stroke-width="4" stroke-linecap="round" />`,
+        `</g>`,
+      ].join("");
+    }
+
+    if (type === "PRINTER") {
+      return [
+        `<g class="pt-icon pt-printer">`,
+        `<rect x="${cx - 12}" y="${cy - 17}" width="24" height="10" fill="#ffffff" stroke="#475569" stroke-width="1.2" />`,
+        `<rect x="${cx - 20}" y="${cy - 7}" width="40" height="18" rx="3" fill="#64748b" stroke="#1e293b" stroke-width="1.4" />`,
+        `<rect x="${cx - 11}" y="${cy + 5}" width="22" height="10" fill="#f8fafc" stroke="#475569" stroke-width="1.2" />`,
+        `<circle cx="${cx + 13}" cy="${cy - 1}" r="2" fill="#22c55e" />`,
+        `</g>`,
+      ].join("");
+    }
+
+    if (type === "HUB") {
+      return [
+        `<g class="pt-icon pt-hub">`,
+        `<rect x="${cx - 24}" y="${cy - 10}" width="48" height="20" rx="3" fill="#475569" stroke="#1e293b" stroke-width="1.4" />`,
+        `<path d="M ${cx - 14} ${cy} L ${cx + 14} ${cy} M ${cx - 10} ${cy - 4} L ${cx - 14} ${cy} L ${cx - 10} ${cy + 4} M ${cx + 10} ${cy - 4} L ${cx + 14} ${cy} L ${cx + 10} ${cy + 4}" stroke="#ffffff" stroke-width="1.7" fill="none" stroke-linecap="round" stroke-linejoin="round" />`,
+        `</g>`,
+      ].join("");
+    }
+
+    // PC Packet Tracer par défaut (moniteur écran bleu + socle + clavier)
+    return [
+      `<g class="pt-icon pt-pc">`,
+      `<rect x="${cx - 20}" y="${cy - 18}" width="40" height="26" rx="3" fill="#334155" stroke="#0f172a" stroke-width="1.4" />`,
+      `<rect x="${cx - 16.5}" y="${cy - 14.5}" width="33" height="19" rx="1.5" fill="${ciscoLight}" />`,
+      `<rect x="${cx - 5}" y="${cy + 8}" width="10" height="5" fill="#475569" />`,
+      `<rect x="${cx - 15}" y="${cy + 13}" width="30" height="4" rx="1.5" fill="#64748b" stroke="#334155" stroke-width="1" />`,
+      `</g>`,
+    ].join("");
+  }
+
+  function renderPacketTracerSvg(spec) {
+    const norm = normalizeNetworkSpec(spec);
+    const devices = norm.devices;
+    const links = norm.links;
+    const zones = norm.zones;
+    const configs = norm.configs || {};
+
+    const minGx = devices.length ? Math.min(...devices.map((d) => d.x)) : 1;
+    const minGy = devices.length ? Math.min(...devices.map((d) => d.y)) : 1;
+    const maxGx = devices.length ? Math.max(...devices.map((d) => d.x)) : 4;
+    const maxGy = devices.length ? Math.max(...devices.map((d) => d.y)) : 3;
+
+    const colStep = 178;
+    const rowStep = 156;
+    const padLeft = 112;
+    const padTop = 92;
+
+    const gridToX = (gx) => padLeft + (gx - minGx) * colStep;
+    const gridToY = (gy) => padTop + (gy - minGy) * rowStep;
+
+    const svgW = Math.max(600, padLeft + (maxGx - minGx) * colStep + 130);
+    const legendHeight = 46;
+    const svgH = Math.max(360, padTop + (maxGy - minGy) * rowStep + 110 + legendHeight);
+
+    const devMap = new Map();
+    const devMapLower = new Map();
+    for (const d of devices) {
+      d.cx = gridToX(d.x);
+      d.cy = gridToY(d.y);
+      devMap.set(d.id, d);
+      devMapLower.set(d.id.toLowerCase(), d);
+    }
+    const findDev = (id) => {
+      const k = String(id || "").trim();
+      return devMap.get(k) || devMapLower.get(k.toLowerCase()) || null;
+    };
+
+    const sans = "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
+    const mono = "ui-monospace, SFMono-Regular, Consolas, monospace";
+
+    // 1. Zones VLAN / Sous-réseaux en arrière-plan
+    const zoneSvg = [];
+    const zonePalettes = [
+      { fill: "#dbeafe", stroke: "#3b82f6", text: "#1e40af" },
+      { fill: "#fef3c7", stroke: "#d97706", text: "#92400e" },
+      { fill: "#dcfce7", stroke: "#16a34a", text: "#166534" },
+      { fill: "#f3e8ff", stroke: "#9333ea", text: "#6b21a8" },
+      { fill: "#ffe4e6", stroke: "#e11d48", text: "#9f1239" },
+    ];
+    zones.forEach((z, idx) => {
+      const members = z.devices.map(findDev).filter(Boolean);
+      if (!members.length) return;
+      const pal = zonePalettes[idx % zonePalettes.length];
+      const fill = /^#[0-9a-f]{3,8}$/i.test(z.color) ? z.color : pal.fill;
+      const xMin = Math.min(...members.map((m) => m.cx)) - 64;
+      const xMax = Math.max(...members.map((m) => m.cx)) + 64;
+      const yMin = Math.min(...members.map((m) => m.cy)) - 52;
+      const yMax = Math.max(...members.map((m) => m.cy)) + 60;
+      zoneSvg.push(`<rect x="${xMin.toFixed(1)}" y="${yMin.toFixed(1)}" width="${(xMax - xMin).toFixed(1)}" height="${(yMax - yMin).toFixed(1)}" rx="14" fill="${fill}" fill-opacity="0.52" stroke="${pal.stroke}" stroke-width="1.3" stroke-dasharray="6 4" />`);
+      zoneSvg.push(`<text x="${(xMin + 12).toFixed(1)}" y="${(yMin + 17).toFixed(1)}" font-family="${sans}" font-size="11" font-weight="700" fill="${pal.text}">${escapeXmlAttr(z.label)}</text>`);
+    });
+
+    // 2. Câbles Packet Tracer + voyants de port (vert UP / orange STP / rouge DOWN) + badges d'interfaces
+    const linkSvg = [];
+    const usedCables = new Set();
+    const pairCount = new Map();
+    const pairSeen = new Map();
+    for (const l of links) {
+      const d1 = findDev(l.from);
+      const d2 = findDev(l.to);
+      if (!d1 || !d2) continue;
+      const pk = [d1.id, d2.id].sort().join("::");
+      pairCount.set(pk, (pairCount.get(pk) || 0) + 1);
+    }
+
+    const drawStatusIndicator = (px, py, status) => {
+      if (status === "stp") {
+        return `<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="4.6" fill="#f59e0b" stroke="#ffffff" stroke-width="1.1" />`;
+      }
+      const col = status === "down" ? "#dc2626" : "#16a34a";
+      // Triangle Packet Tracer caractéristique
+      return `<polygon points="${px.toFixed(1)},${(py - 4.8).toFixed(1)} ${(px + 4.8).toFixed(1)},${(py + 3.8).toFixed(1)} ${(px - 4.8).toFixed(1)},${(py + 3.8).toFixed(1)}" fill="${col}" stroke="#ffffff" stroke-width="1" />`;
+    };
+
+    const drawPortBadge = (px, py, text) => {
+      if (!text) return "";
+      const tw = Math.max(24, text.length * 6.2 + 8);
+      return [
+        `<rect x="${(px - tw / 2).toFixed(1)}" y="${(py - 8).toFixed(1)}" width="${tw.toFixed(1)}" height="15" rx="4" fill="#ffffff" fill-opacity="0.92" stroke="#cbd5e1" stroke-width="0.9" />`,
+        `<text x="${px.toFixed(1)}" y="${(py + 2.5).toFixed(1)}" text-anchor="middle" font-family="${mono}" font-size="9.2" font-weight="700" fill="#1e293b">${escapeXmlAttr(text)}</text>`,
+      ].join("");
+    };
+
+    for (const l of links) {
+      const d1 = findDev(l.from);
+      const d2 = findDev(l.to);
+      if (!d1 || !d2 || d1.id === d2.id) continue;
+      usedCables.add(l.cable);
+
+      const pk = [d1.id, d2.id].sort().join("::");
+      const total = pairCount.get(pk) || 1;
+      const idx = pairSeen.get(pk) || 0;
+      pairSeen.set(pk, idx + 1);
+      const offsetMag = total > 1 ? (idx - (total - 1) / 2) * 16 : 0;
+
+      const dx = d2.cx - d1.cx;
+      const dy = d2.cy - d1.cy;
+      const dist = Math.hypot(dx, dy) || 1;
+      const ux = dx / dist;
+      const uy = dy / dist;
+      const nx = -uy;
+      const ny = ux;
+
+      const rStart = 30;
+      const rEnd = 30;
+      const x1 = d1.cx + ux * rStart + nx * offsetMag;
+      const y1 = d1.cy + uy * rStart + ny * offsetMag;
+      const x2 = d2.cx - ux * rEnd + nx * offsetMag;
+      const y2 = d2.cy - uy * rEnd + ny * offsetMag;
+      const mx = (x1 + x2) / 2;
+      const my = (y1 + y2) / 2;
+
+      if (l.cable === "serial") {
+        // Éclair / zigzag rouge caractéristique Cisco Packet Tracer (Serial DCE/DTE)
+        const pA = [mx - ux * 14, my - uy * 14];
+        const pB = [mx - ux * 4 + nx * 9, my - uy * 4 + ny * 9];
+        const pC = [mx + ux * 4 - nx * 9, my + uy * 4 - ny * 9];
+        const pD = [mx + ux * 14, my + uy * 14];
+        const pts = [[x1, y1], pA, pB, pC, pD, [x2, y2]]
+          .map((p) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`)
+          .join(" ");
+        linkSvg.push(`<polyline points="${pts}" fill="none" stroke="#dc2626" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" />`);
+        if (l.dce === "from" || l.dce === "to") {
+          const cxClk = l.dce === "from" ? (x1 + ux * 22 + nx * 12) : (x2 - ux * 22 + nx * 12);
+          const cyClk = l.dce === "from" ? (y1 + uy * 22 + ny * 12) : (y2 - uy * 22 + ny * 12);
+          linkSvg.push(`<text x="${cxClk.toFixed(1)}" y="${cyClk.toFixed(1)}" text-anchor="middle" font-family="${mono}" font-size="8.5" font-weight="800" fill="#dc2626">⏱DCE</text>`);
+        }
+      } else if (l.cable === "crossover") {
+        linkSvg.push(`<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="#111827" stroke-width="2" stroke-dasharray="7 5" stroke-linecap="round" />`);
+      } else if (l.cable === "fiber") {
+        linkSvg.push(`<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="#f97316" stroke-width="2.5" stroke-linecap="round" />`);
+      } else if (l.cable === "console") {
+        const qx = mx + nx * 22;
+        const qy = my + ny * 22;
+        linkSvg.push(`<path d="M ${x1.toFixed(1)} ${y1.toFixed(1)} Q ${qx.toFixed(1)} ${qy.toFixed(1)} ${x2.toFixed(1)} ${y2.toFixed(1)}" fill="none" stroke="#0284c7" stroke-width="2.2" stroke-linecap="round" />`);
+      } else if (l.cable === "wireless") {
+        linkSvg.push(`<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="#6366f1" stroke-width="1.8" stroke-dasharray="3 5" stroke-linecap="round" />`);
+      } else {
+        // Copper Straight-Through : noir continu
+        linkSvg.push(`<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="#111827" stroke-width="2" stroke-linecap="round" />`);
+      }
+
+      // Pastilles de statut UP/STP/DOWN près des deux ports (sauf sans-fil / console)
+      if (l.cable !== "wireless" && l.cable !== "console") {
+        linkSvg.push(drawStatusIndicator(x1 + ux * 8, y1 + uy * 8, l.status));
+        linkSvg.push(drawStatusIndicator(x2 - ux * 8, y2 - uy * 8, l.status));
+      }
+
+      // Étiquettes de ports (Fa0/0, G0/1, S0/0/0)
+      const portOffset = dist > 150 ? 28 : 22;
+      if (l.fromPort) {
+        linkSvg.push(drawPortBadge(x1 + ux * portOffset + nx * 11, y1 + uy * portOffset + ny * 11, l.fromPort));
+      }
+      if (l.toPort) {
+        linkSvg.push(drawPortBadge(x2 - ux * portOffset + nx * 11, y2 - uy * portOffset + ny * 11, l.toPort));
+      }
+
+      // Étiquette centrale du lien (ex: Trunk 802.1Q, 10.0.0.0/30)
+      if (l.label) {
+        const lw = Math.max(44, l.label.length * 6.1 + 14);
+        linkSvg.push(`<rect x="${(mx - lw / 2).toFixed(1)}" y="${(my - 9).toFixed(1)}" width="${lw.toFixed(1)}" height="17" rx="8.5" fill="#eff6ff" stroke="#93c5fd" stroke-width="1" />`);
+        linkSvg.push(`<text x="${mx.toFixed(1)}" y="${(my + 3).toFixed(1)}" text-anchor="middle" font-family="${sans}" font-size="9.5" font-weight="700" fill="#1d4ed8">${escapeXmlAttr(l.label)}</text>`);
+      }
+    }
+
+    // 3. Équipements Cisco Packet Tracer + Labels + Modèles + IPs + badge CLI cliquable
+    const devSvg = [];
+    for (const d of devices) {
+      const hasCli = Boolean(configs[d.id] || configs[d.label]);
+      const dataAttr = hasCli ? ` data-pt-device="${escapeXmlAttr(configs[d.id] ? d.id : d.label)}" style="cursor:pointer;"` : "";
+      devSvg.push(`<g class="pt-device-node"${dataAttr}>`);
+      devSvg.push(renderPtDeviceIconSvg(d.type, d.cx, d.cy));
+      if (hasCli) {
+        devSvg.push(`<rect x="${(d.cx + 15).toFixed(1)}" y="${(d.cy - 28).toFixed(1)}" width="24" height="13" rx="6.5" fill="#0f172a" stroke="#38bdf8" stroke-width="1" />`);
+        devSvg.push(`<text x="${(d.cx + 27).toFixed(1)}" y="${(d.cy - 18.5).toFixed(1)}" text-anchor="middle" font-family="${mono}" font-size="8" font-weight="800" fill="#38bdf8">CLI</text>`);
+      }
+      // Nom principal
+      devSvg.push(`<text x="${d.cx.toFixed(1)}" y="${(d.cy + 31).toFixed(1)}" text-anchor="middle" font-family="${sans}" font-size="12" font-weight="700" fill="#0f172a">${escapeXmlAttr(d.label)}</text>`);
+      let nextY = d.cy + 44;
+      if (d.model) {
+        devSvg.push(`<text x="${d.cx.toFixed(1)}" y="${nextY.toFixed(1)}" text-anchor="middle" font-family="${mono}" font-size="9.5" font-weight="600" fill="#64748b">${escapeXmlAttr(d.model)}</text>`);
+        nextY += 13;
+      }
+      if (d.ip) {
+        devSvg.push(`<text x="${d.cx.toFixed(1)}" y="${nextY.toFixed(1)}" text-anchor="middle" font-family="${mono}" font-size="9.8" font-weight="700" fill="#1d4ed8">${escapeXmlAttr(d.ip)}</text>`);
+      }
+      devSvg.push(`</g>`);
+    }
+
+    // 4. Légende Packet Tracer en bas du schéma
+    const legendY = svgH - 26;
+    const legendItems = [];
+    const cableMeta = {
+      straight: { label: "Droit", stroke: "#111827", dash: "" },
+      crossover: { label: "Croisé", stroke: "#111827", dash: 'stroke-dasharray="5 3"' },
+      serial: { label: "Série DCE/DTE", stroke: "#dc2626", dash: "" },
+      fiber: { label: "Fibre", stroke: "#f97316", dash: "" },
+      console: { label: "Console", stroke: "#0284c7", dash: "" },
+      wireless: { label: "Wi-Fi", stroke: "#6366f1", dash: 'stroke-dasharray="3 3"' },
+    };
+    const cableOrder = usedCables.size ? [...usedCables] : ["straight"];
+    let lx = 24;
+    legendItems.push(`<line x1="16" y1="${legendY - 16}" x2="${svgW - 16}" y2="${legendY - 16}" stroke="#e2e8f0" stroke-width="1" />`);
+    for (const cKey of cableOrder) {
+      const m = cableMeta[cKey];
+      if (!m) continue;
+      legendItems.push(`<line x1="${lx}" y1="${legendY}" x2="${lx + 24}" y2="${legendY}" stroke="${m.stroke}" stroke-width="2.2" ${m.dash} />`);
+      legendItems.push(`<text x="${lx + 30}" y="${legendY + 3.5}" font-family="${sans}" font-size="10.5" font-weight="600" fill="#334155">${m.label}</text>`);
+      lx += 44 + m.label.length * 6.4;
+    }
+    // Voyant UP
+    legendItems.push(`<polygon points="${svgW - 130},${legendY - 4} ${svgW - 125.5},${legendY + 3.5} ${svgW - 134.5},${legendY + 3.5}" fill="#16a34a" />`);
+    legendItems.push(`<text x="${svgW - 120}" y="${legendY + 3.5}" font-family="${sans}" font-size="10" font-weight="600" fill="#334155">UP</text>`);
+    legendItems.push(`<circle cx="${svgW - 92}" cy="${legendY}" r="3.8" fill="#f59e0b" />`);
+    legendItems.push(`<text x="${svgW - 84}" y="${legendY + 3.5}" font-family="${sans}" font-size="10" font-weight="600" fill="#334155">STP</text>`);
+    legendItems.push(`<polygon points="${svgW - 52},${legendY - 4} ${svgW - 47.5},${legendY + 3.5} ${svgW - 56.5},${legendY + 3.5}" fill="#dc2626" />`);
+    legendItems.push(`<text x="${svgW - 42}" y="${legendY + 3.5}" font-family="${sans}" font-size="10" font-weight="600" fill="#334155">DOWN</text>`);
+
+    const patId = `sekou-ptgrid-${++ptSeq}`;
+    const titleSafe = escapeXmlAttr(norm.title);
+    return [
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${svgW} ${svgH}" width="${svgW}" height="${svgH}" role="img" aria-label="${titleSafe}" class="circuit-svg pt-svg">`,
+      `<defs><pattern id="${patId}" width="20" height="20" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="0.8" fill="#cbd5e1" opacity="0.7" /></pattern></defs>`,
+      `<rect x="0" y="0" width="${svgW}" height="${svgH}" rx="8" fill="#f8fafc" />`,
+      `<rect x="0" y="0" width="${svgW}" height="${svgH}" rx="8" fill="url(#${patId})" />`,
+      ...zoneSvg,
+      ...linkSvg,
+      ...devSvg,
+      ...legendItems,
+      "</svg>",
+    ].join("");
+  }
+
+  function createPacketTracerCard(spec) {
+    const norm = normalizeNetworkSpec(spec);
+    const title = norm.title || "Topologie Cisco Packet Tracer";
+    const hasDevices = norm.devices.length > 0;
+    const svgMarkup = hasDevices ? renderPacketTracerSvg(norm) : "";
+    const jsonSource = JSON.stringify(spec, null, 2);
+    const configKeys = Object.keys(norm.configs || {});
+
+    const card = document.createElement("div");
+    card.className = "viz-card mermaid-card circuit-card pt-card";
+
+    const head = document.createElement("div");
+    head.className = "viz-head";
+    const titles = document.createElement("div");
+    const hTitle = document.createElement("div");
+    hTitle.className = "viz-title";
+    hTitle.textContent = title;
+    const hSub = document.createElement("div");
+    hSub.className = "viz-subtitle";
+    hSub.textContent = hasDevices
+      ? `Cisco Packet Tracer · ${norm.devices.length} équipements · ${norm.links.length} liaisons${configKeys.length ? ` · ${configKeys.length} CLI IOS` : ""}`
+      : "Cisco Packet Tracer · Topologie Réseau";
+    titles.append(hTitle, hSub);
+
+    const actions = document.createElement("div");
+    actions.className = "viz-head-actions";
+    const expandBtn = document.createElement("button");
+    expandBtn.type = "button";
+    expandBtn.className = "mermaid-act-pill";
+    expandBtn.textContent = "Agrandir";
+
+    const cliBtn = document.createElement("button");
+    cliBtn.type = "button";
+    cliBtn.className = "mermaid-act-pill pt-cli-toggle";
+    cliBtn.textContent = "CLI Cisco";
+
+    const codeBtn = document.createElement("button");
+    codeBtn.type = "button";
+    codeBtn.className = "mermaid-act-pill";
+    codeBtn.textContent = "Topologie";
+
+    const svgBtn = document.createElement("button");
+    svgBtn.type = "button";
+    svgBtn.className = "mermaid-act-pill";
+    svgBtn.textContent = "SVG";
+
+    const pngBtn = document.createElement("button");
+    pngBtn.type = "button";
+    pngBtn.className = "mermaid-act-pill";
+    pngBtn.textContent = "PNG";
+
+    if (hasDevices) {
+      actions.append(expandBtn);
+      if (configKeys.length) actions.append(cliBtn);
+      actions.append(codeBtn, svgBtn, pngBtn);
+    } else {
+      actions.append(codeBtn);
+    }
+    head.append(titles, actions);
+    card.appendChild(head);
+
+    const stage = document.createElement("div");
+    stage.className = "mermaid-stage circuit-stage pt-stage";
+    if (hasDevices) {
+      stage.innerHTML = svgMarkup;
+    } else {
+      const fb = document.createElement("div");
+      fb.className = "mermaid-fallback";
+      fb.textContent = "Aucun équipement réseau exploitable n'a été trouvé dans cette topologie. Clique sur « Topologie » pour inspecter les données ou demande à Sekou de la régénérer.";
+      stage.appendChild(fb);
+    }
+    card.appendChild(stage);
+
+    const touchHint = document.createElement("div");
+    touchHint.className = "diagram-touch-hint";
+    touchHint.textContent = configKeys.length
+      ? "Glisse ↔ pour parcourir · Clique sur un équipement (badge CLI) pour voir ses commandes IOS"
+      : "Glisse ↔ pour parcourir · Appuie sur la topologie pour zoomer";
+    if (hasDevices) card.appendChild(touchHint);
+
+    // Panneau interactif CLI Cisco IOS (onglets par équipement + Copier CLI)
+    let cliPanel = null;
+    let selectCliDevice = null;
+    if (configKeys.length) {
+      cliPanel = document.createElement("div");
+      cliPanel.className = "pt-cli-panel";
+      cliPanel.hidden = true;
+
+      const cliBar = document.createElement("div");
+      cliBar.className = "pt-cli-bar";
+      const tabsWrap = document.createElement("div");
+      tabsWrap.className = "pt-cli-tabs";
+      const copyCliBtn = document.createElement("button");
+      copyCliBtn.type = "button";
+      copyCliBtn.className = "mermaid-act-pill";
+      copyCliBtn.textContent = "Copier CLI";
+      cliBar.append(tabsWrap, copyCliBtn);
+
+      const cliPre = document.createElement("pre");
+      cliPre.className = "md-pre pt-cli-code";
+      const cliCode = document.createElement("code");
+      cliPre.appendChild(cliCode);
+
+      let activeDev = configKeys[0];
+      const tabBtns = new Map();
+      configKeys.forEach((devKey) => {
+        const tb = document.createElement("button");
+        tb.type = "button";
+        tb.className = "pt-cli-tab";
+        tb.textContent = devKey;
+        tb.addEventListener("click", () => selectCliDevice(devKey));
+        tabsWrap.appendChild(tb);
+        tabBtns.set(devKey, tb);
+      });
+
+      selectCliDevice = (devKey) => {
+        if (!norm.configs[devKey]) return;
+        activeDev = devKey;
+        cliCode.textContent = norm.configs[devKey];
+        tabBtns.forEach((btn, k) => btn.classList.toggle("active", k === devKey));
+      };
+      selectCliDevice(activeDev);
+
+      copyCliBtn.addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.writeText(norm.configs[activeDev] || "");
+          copyCliBtn.textContent = "Copié ✓";
+          setTimeout(() => { copyCliBtn.textContent = "Copier CLI"; }, 1400);
+        } catch {
+          // presse-papier indisponible
+        }
+      });
+
+      cliPanel.append(cliBar, cliPre);
+      card.appendChild(cliPanel);
+
+      cliBtn.addEventListener("click", () => {
+        cliPanel.hidden = !cliPanel.hidden;
+        cliBtn.textContent = cliPanel.hidden ? "CLI Cisco" : "Masquer CLI";
+      });
+
+      // Clic direct sur un équipement avec badge CLI dans le SVG
+      stage.addEventListener("click", (e) => {
+        const node = e.target?.closest?.("[data-pt-device]");
+        if (!node) return;
+        const devKey = node.getAttribute("data-pt-device");
+        if (devKey && norm.configs[devKey]) {
+          selectCliDevice(devKey);
+          cliPanel.hidden = false;
+          cliBtn.textContent = "Masquer CLI";
+        }
+      });
+    }
+
+    let tapStart = null;
+    stage.addEventListener("touchstart", (e) => {
+      const t = e.touches && e.touches[0];
+      tapStart = t ? { x: t.clientX, y: t.clientY } : null;
+    }, { passive: true });
+    stage.addEventListener("touchend", (e) => {
+      const t = e.changedTouches && e.changedTouches[0];
+      if (!tapStart || !t) return;
+      if (Math.hypot(t.clientX - tapStart.x, t.clientY - tapStart.y) < 10) {
+        if (!e.target?.closest?.("[data-pt-device]")) {
+          openMermaidLightbox(stage.innerHTML, title);
+        }
+      }
+      tapStart = null;
+    }, { passive: true });
+
+    const sourceBox = document.createElement("pre");
+    sourceBox.className = "md-pre mermaid-source";
+    sourceBox.hidden = true;
+    const sourceCode = document.createElement("code");
+    sourceCode.textContent = jsonSource;
+    sourceBox.appendChild(sourceCode);
+    card.appendChild(sourceBox);
+
+    codeBtn.addEventListener("click", () => {
+      sourceBox.hidden = !sourceBox.hidden;
+      codeBtn.textContent = sourceBox.hidden ? "Topologie" : "Masquer";
+    });
+    expandBtn.addEventListener("click", () => openMermaidLightbox(stage.innerHTML, title));
+    svgBtn.addEventListener("click", () => {
+      const blob = new Blob([stage.innerHTML], { type: "image/svg+xml;charset=utf-8" });
+      const u = URL.createObjectURL(blob);
+      downloadDataUrl(u, "topologie_cisco_sekou.svg");
+      setTimeout(() => URL.revokeObjectURL(u), 1000);
+    });
+    pngBtn.addEventListener("click", () => exportSvgAsPng(stage.querySelector("svg"), "topologie_cisco_sekou.png"));
+
+    return card;
+  }
+
   window.SekouVisuals = {
     compileMathExpr,
     createChartCard,
@@ -3624,6 +4457,9 @@
     createDigitalCircuitCard,
     normalizeCircuitSpec,
     renderDigitalCircuitSvg,
+    createPacketTracerCard,
+    normalizeNetworkSpec,
+    renderPacketTracerSvg,
     sanitizeMermaidCode,
     parseUseCaseModel,
     renderUseCaseSvg,

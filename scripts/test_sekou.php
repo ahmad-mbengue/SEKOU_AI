@@ -651,5 +651,34 @@ assert_true(
     'Classification visualisation : suivi "Refais le schema" sur compteur JK route vers [[SEKOU_CIRCUIT]] (pas Mermaid)'
 );
 
+$plPtOn = PluginRegistry::runEnabledPlugins(
+    null,
+    ['id' => 1, 'preferences_json' => ['enabled_plugins' => ['packet_tracer' => true]]],
+    'Fais-moi une topologie Cisco Packet Tracer avec un routeur R1 2911, un switch SW1 2960 et 2 VLANs.'
+);
+$ptIds = array_map(static fn($p) => $p['id'], $plPtOn['used_plugins']);
+assert_true(
+    in_array('packet_tracer', $ptIds, true),
+    'Plugin Cisco Packet Tracer : déclenché sur demande de topologie routeur/switch/VLAN'
+);
+
+$plPtFollowup = PluginRegistry::runEnabledPlugins(
+    null,
+    ['id' => 1, 'preferences_json' => ['enabled_plugins' => ['packet_tracer' => true]]],
+    'Refais la topologie et ajoute un serveur DHCP',
+    ['active_topic' => 'Topologie Cisco Packet Tracer Router-on-a-Stick VLAN 10 et 20']
+);
+$ptFollowIds = array_map(static fn($p) => $p['id'], $plPtFollowup['used_plugins']);
+assert_true(
+    in_array('packet_tracer', $ptFollowIds, true),
+    'Plugin Cisco Packet Tracer : déclenché aussi sur suivi contextuel ("Refais la topologie...")'
+);
+
+$vizPt = sekou_classify_visualization_intent('Configure un routage OSPF entre 2 routeurs Cisco', 'chat', []);
+assert_true(
+    $vizPt['intent'] === 'diagram' && strpos($vizPt['directive'], '[[SEKOU_NETWORK]]') !== false,
+    'Classification visualisation : topologie Cisco OSPF route vers [[SEKOU_NETWORK]]'
+);
+
 echo "\nRésultat : $passed réussi(s), $failed échoué(s).\n";
 exit($failed > 0 ? 1 : 0);

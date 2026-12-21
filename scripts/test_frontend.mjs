@@ -23,13 +23,27 @@ class FakeElement {
       _set: new Set(),
       add: (...cls) => {
         cls.forEach((c) => this.classList._set.add(c));
-        this.className = [...this.classList._set].join(" ");
+        this._className = [...this.classList._set].join(" ");
+      },
+      remove: (...cls) => {
+        cls.forEach((c) => this.classList._set.delete(c));
+        this._className = [...this.classList._set].join(" ");
+      },
+      toggle: (c, force) => {
+        const on = force !== undefined ? Boolean(force) : !this.classList._set.has(c);
+        if (on) this.classList._set.add(c);
+        else this.classList._set.delete(c);
+        this._className = [...this.classList._set].join(" ");
+        return on;
       },
       contains: (c) => this.classList._set.has(c),
     };
   }
   set className(val) {
-    this._className = val;
+    this._className = String(val || "");
+    if (this.classList?._set) {
+      this.classList._set = new Set(this._className.split(/\s+/).filter(Boolean));
+    }
   }
   get className() {
     return this._className || "";
@@ -616,6 +630,84 @@ assertTrue(
   assertTrue(
     emptyFb.length === 1 && emptyFb[0].textContent.includes("Aucun composant exploitable"),
     "Schéma [[SEKOU_CIRCUIT]] vide affiche un message explicite au lieu d'un cadre blanc vide"
+  );
+
+  // 12. Widget Cisco Packet Tracer [[SEKOU_NETWORK]] : icônes Cisco, câbles Droit/Croisé/Série/Fibre, zones VLAN, panneau CLI IOS
+  const ptContainer = new FakeElement("div");
+  const ptSpec = {
+    title: "Topologie Router-on-a-Stick ESP",
+    devices: [
+      { id: "ISP", type: "CLOUD", label: "Internet WAN", x: 1, y: 1 },
+      { id: "R1", type: "ROUTER", model: "2911", ip: "192.168.10.1", x: 2, y: 1 },
+      { id: "ASA1", type: "FIREWALL", model: "ASA 5506", x: 3, y: 1 },
+      { id: "SW1", type: "SWITCH", model: "2960", x: 2, y: 2 },
+      { id: "MLS1", type: "L3_SWITCH", model: "3560", x: 4, y: 2 },
+      { id: "PC0", type: "PC", ip: "192.168.10.10/24", x: 1, y: 3 },
+      { id: "SRV1", type: "SERVER", label: "DHCP/DNS", ip: "192.168.20.2/24", x: 3, y: 3 },
+      { id: "AP1", type: "AP", label: "Wi-Fi Salle TP", x: 4, y: 3 },
+    ],
+    links: [
+      { from: "ISP", from_port: "S0/0", to: "R1", to_port: "S0/0/0", cable: "serial", dce: "from", status: "up" },
+      { from: "R1", from_port: "G0/0", to: "SW1", to_port: "G0/1", cable: "straight", label: "Trunk 802.1Q", status: "up" },
+      { from: "R1", from_port: "G0/1", to: "ASA1", to_port: "G1/1", cable: "crossover", status: "up" },
+      { from: "SW1", from_port: "G0/2", to: "MLS1", to_port: "G0/1", cable: "fiber", status: "stp" },
+      { from: "SW1", from_port: "Fa0/1", to: "PC0", to_port: "Fa0", cable: "straight", status: "up" },
+      { from: "SW1", from_port: "Fa0/24", to: "SRV1", to_port: "Fa0", cable: "straight", status: "up" },
+      { from: "MLS1", from_port: "Fa0/5", to: "AP1", to_port: "Port0", cable: "straight", status: "up" },
+    ],
+    zones: [
+      { label: "VLAN 10 · Étudiants", color: "#dbeafe", devices: ["PC0"] },
+      { label: "VLAN 20 · Serveurs", color: "#fef3c7", devices: ["SRV1"] },
+    ],
+    configs: {
+      R1: "enable\nconfigure terminal\nhostname R1\ninterface G0/0.10\n encapsulation dot1Q 10\n ip address 192.168.10.1 255.255.255.0",
+      SW1: "enable\nconfigure terminal\nhostname SW1\nvlan 10\n name Etudiants",
+    },
+  };
+  sandbox.SekouMarkdown.renderFormattedText(
+    ptContainer,
+    `Topologie :\n\n[[SEKOU_NETWORK]]\n${JSON.stringify(ptSpec)}\n[[/SEKOU_NETWORK]]`,
+    true
+  );
+  const ptStage = ptContainer.findAll((el) => el.className.includes("pt-stage"))[0];
+  const ptSvg = ptStage?.innerHTML || "";
+  const ptCliPanel = ptContainer.findAll((el) => el.className === "pt-cli-panel")[0];
+  const ptCliTabs = ptContainer.findAll((el) => el.className.split(/\s+/).includes("pt-cli-tab"));
+  assertTrue(
+    ptSvg.includes("<svg") &&
+      ptSvg.includes("pt-router") &&
+      ptSvg.includes("pt-switch") &&
+      ptSvg.includes("pt-firewall") &&
+      ptSvg.includes("pt-cloud") &&
+      ptSvg.includes("pt-server") &&
+      ptSvg.includes("pt-ap") &&
+      ptSvg.includes("Trunk 802.1Q") &&
+      ptSvg.includes("#dc2626") &&
+      ptSvg.includes("#f97316") &&
+      ptSvg.includes("VLAN 10") &&
+      ptCliPanel &&
+      ptCliTabs.length === 2,
+    "Topologie Cisco Packet Tracer [[SEKOU_NETWORK]] rendue (icônes Cisco, câbles Série/Fibre/Croisé/Droit, zones VLAN, panneau CLI IOS 2 onglets)"
+  );
+
+  // Format alternatif Packet Tracer (nodes/connections sans x/y -> auto-layout hiérarchique)
+  const ptAutoSvg = sandbox.SekouVisuals.renderPacketTracerSvg({
+    name: "Auto-layout OSPF",
+    nodes: [
+      { id: "R1", model: "1941" },
+      { id: "R2", model: "2911" },
+      { id: "SW1", model: "2960" },
+      { id: "PC1", ip: "10.0.1.10/24" },
+    ],
+    connections: [
+      { source: "R1.S0/0/0", target: "R2.S0/0/0" },
+      { source: "R1.G0/0", target: "SW1.G0/1" },
+      { source: "SW1.Fa0/1", target: "PC1.Fa0" },
+    ],
+  });
+  assertTrue(
+    ptAutoSvg.includes("pt-router") && ptAutoSvg.includes("pt-switch") && ptAutoSvg.includes("pt-pc") && ptAutoSvg.includes("#dc2626"),
+    "Cisco Packet Tracer : format alternatif nodes/connections sans x/y auto-placé + détection câble Série S0/0/0"
   );
 }
 

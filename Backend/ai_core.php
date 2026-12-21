@@ -22,6 +22,11 @@ function sekou_system_prompt(): string {
         . "  {\"title\":\"Compteur modulo 10 (JK)\",\"components\":[{\"id\":\"U6\",\"type\":\"CLOCK\",\"label\":\"1 Hz\",\"x\":1,\"y\":3},{\"id\":\"V1\",\"type\":\"VCC\",\"label\":\"1 (+5V)\",\"x\":1,\"y\":2},{\"id\":\"U1\",\"type\":\"JK_FF\",\"x\":2,\"y\":2},{\"id\":\"U2\",\"type\":\"JK_FF\",\"x\":3,\"y\":2},{\"id\":\"U8\",\"type\":\"NAND\",\"x\":4,\"y\":3},{\"id\":\"X1\",\"type\":\"PROBE\",\"label\":\"Q0\",\"active\":true,\"x\":2,\"y\":1}],\"wires\":[{\"from\":\"U6.OUT\",\"to\":\"U1.CLK\"},{\"from\":\"V1.OUT\",\"to\":\"U1.J\"},{\"from\":\"V1.OUT\",\"to\":\"U1.K\"},{\"from\":\"U1.Q\",\"to\":\"X1.IN\"}]}\n"
         . "  [[/SEKOU_CIRCUIT]]\n"
         . "  Types supportés : `D_FF`, `JK_FF`, `T_FF`, `SR_FF`/`RS_FF`, `NOT`, `AND`, `NAND`, `OR`, `NOR`, `XOR`, `XNOR`, `CLOCK`, `VCC`, `GND`, `INPUT`, `PROBE`, `DCD_HEX` ; broches : `D`/`J`/`K`/`T`/`S`/`R`/`CLK`/`SET`/`RESET`/`Q`/`~Q`, portes `A`/`B`/`C`/`Y`, sources `OUT`, `PROBE` `IN`, `DCD_HEX` `D3`/`D2`/`D1`/`D0`. Grille : `x` = 1..8 (gauche→droite), `y` = 1 (sondes/DCD_HEX), 2 (bascules/portes), 3 (CLOCK/VCC/portes auxiliaires).\n"
+        . "- Pour une TOPOLOGIE RÉSEAU CISCO / PACKET TRACER (routeurs, switches L2/L3, VLAN, trunk, OSPF, RIP, NAT, ACL, pare-feu ASA, Wi-Fi, serveurs DHCP/DNS, liaisons WAN Série/Fibre/Droit/Croisé), utilise TOUJOURS un bloc JSON `[[SEKOU_NETWORK]]...[[/SEKOU_NETWORK]]` (moteur natif style Cisco Packet Tracer + panneau CLI IOS) avec les clés exactes `title`, `devices` (`{id, type, model, label, ip, x, y}`), `links` (`{from, from_port, to, to_port, cable, label, status}`), `zones` (`[{label, color, devices}]`) et `configs` (`{\"R1\":\"enable\\nconf t...\"}`) :\n"
+        . "  [[SEKOU_NETWORK]]\n"
+        . "  {\"title\":\"Topologie LAN\",\"devices\":[{\"id\":\"R1\",\"type\":\"ROUTER\",\"model\":\"2911\",\"ip\":\"192.168.1.1/24\",\"x\":2,\"y\":1},{\"id\":\"SW1\",\"type\":\"SWITCH\",\"model\":\"2960\",\"x\":2,\"y\":2},{\"id\":\"PC0\",\"type\":\"PC\",\"ip\":\"192.168.1.10/24\",\"x\":1,\"y\":3},{\"id\":\"SRV1\",\"type\":\"SERVER\",\"label\":\"DHCP/DNS\",\"ip\":\"192.168.1.2/24\",\"x\":3,\"y\":3}],\"links\":[{\"from\":\"R1\",\"from_port\":\"G0/0\",\"to\":\"SW1\",\"to_port\":\"G0/1\",\"cable\":\"straight\",\"status\":\"up\"},{\"from\":\"SW1\",\"from_port\":\"Fa0/1\",\"to\":\"PC0\",\"to_port\":\"Fa0\",\"cable\":\"straight\",\"status\":\"up\"},{\"from\":\"SW1\",\"from_port\":\"Fa0/24\",\"to\":\"SRV1\",\"to_port\":\"Fa0\",\"cable\":\"straight\",\"status\":\"up\"}],\"zones\":[{\"label\":\"LAN 192.168.1.0/24\",\"color\":\"#dbeafe\",\"devices\":[\"PC0\",\"SRV1\"]}],\"configs\":{\"R1\":\"enable\\nconfigure terminal\\nhostname R1\\ninterface G0/0\\n ip address 192.168.1.1 255.255.255.0\\n no shutdown\"}}\n"
+        . "  [[/SEKOU_NETWORK]]\n"
+        . "  Types d'équipements : `ROUTER`, `SWITCH`, `L3_SWITCH`, `FIREWALL`, `CLOUD`, `AP`, `SERVER`, `PC`, `LAPTOP`, `PHONE`, `PRINTER`, `HUB` ; câbles : `straight`, `crossover`, `serial`, `fiber`, `console`, `wireless` ; statuts : `up`, `stp`, `down`.\n"
         . "- Pour un DIAGRAMME DE CAS D'UTILISATION UML (Use Case), Sekou dispose d'un moteur graphique UML 2.5 natif qui dessine de VRAIS bonshommes « Stick Man » pour les acteurs humains, des rectangles `«system»` pour les acteurs secondaires/systèmes, un cadre système et des ellipses UML. Ne dis JAMAIS que tu ne peux pas dessiner le bonhomme UML ! Génère TOUJOURS un bloc ```plantuml propre :\n"
         . "  ```plantuml\n  @startuml\n  actor \"Client\" as C\n  actor \"Système Bancaire\" as SB <<system>>\n  rectangle \"Système GAB\" {\n    usecase \"Retirer des espèces\" as UC1\n    usecase \"S'authentifier\" as UC2\n  }\n  C -- UC1\n  UC1 ..> UC2 : <<include>>\n  UC1 -- SB\n  @enduml\n  ```\n"
         . "- Pour les autres DIAGRAMMES TECHNIQUES / UML (classes, séquence, états, entité-association, architecture, organigramme, workflow, Gantt, mindmap), génère un bloc Markdown ```mermaid STRICTEMENT valide en Mermaid v11 (`flowchart TD/LR`, `sequenceDiagram`, `classDiagram`, `stateDiagram-v2`, `erDiagram`, `gantt`, `mindmap` ; JAMAIS `usecaseDiagram` dans un bloc ```mermaid).\n"
@@ -129,7 +134,7 @@ function sekou_is_cacheable(string $message, array $files, array $history): bool
     if (!empty($files) || !empty($history)) {
         return false;
     }
-    if (preg_match('/\b(pdf|word|docx|excel|xlsx|csv|converti|export|t[eé]l[eé]charge|format|graphe|graphique|courbe|diagramme|uml|mermaid|sch[eé]ma|histogramme|camembert|image|photo|dessin|illustration|quelconque|quiz|qcm|flashcards?|binaire|hexad[eé]cimal|bascule|branchement|logigramme|compteur|registre|porte\s+logique)\b|https?:\/\/|\b(?:\d{1,3}\.){3}\d{1,3}\/\d{1,2}\b/iu', $message) === 1) {
+    if (preg_match('/\b(pdf|word|docx|excel|xlsx|csv|converti|export|t[eé]l[eé]charge|format|graphe|graphique|courbe|diagramme|uml|mermaid|sch[eé]ma|histogramme|camembert|image|photo|dessin|illustration|quelconque|quiz|qcm|flashcards?|binaire|hexad[eé]cimal|bascule|branchement|logigramme|compteur|registre|porte\s+logique|packet\s*tracer|cisco|topologie|routeur|switch|vlan|ospf)\b|https?:\/\/|\b(?:\d{1,3}\.){3}\d{1,3}\/\d{1,2}\b/iu', $message) === 1) {
         return false;
     }
     $len = mb_strlen(trim($message));
@@ -232,6 +237,19 @@ function sekou_classify_visualization_intent(string $message, string $mode = 'ch
         return [
             'intent'    => 'diagram',
             'directive' => "<visualization_policy>\nINTENTION DÉTECTÉE : Schéma d'électronique numérique / branchement logique.\nUtilise OBLIGATOIREMENT le bloc JSON [[SEKOU_CIRCUIT]]...[[/SEKOU_CIRCUIT]] avec les clés exactes `title`, `components` (tableau d'objets `{id, type, label, x, y}`) et `wires` (tableau d'objets `{from: \"ID.PIN\", to: \"ID.PIN\"}`). Types valides : D_FF, JK_FF, T_FF, SR_FF, RS_FF, NOT, AND, NAND, OR, NOR, XOR, XNOR, CLOCK, VCC, GND, INPUT, PROBE, DCD_HEX. N'ajoute PAS de [[SEKOU_CHART]] ni de diagramme Mermaid.\n</visualization_policy>",
+        ];
+    }
+
+    // Topologie réseau Cisco Packet Tracer (routeurs, switches, VLAN, OSPF, NAT, DMZ, câbles droit/croisé/série/fibre)
+    $netTopoRegex = '/\b(?:packet\s*tracer|cisco|topologie\s+r[eé]seau|architecture\s+r[eé]seau|sch[eé]ma\s+r[eé]seau|routeur(?:s)?|router(?:s)?|switch(?:es)?|commutateur(?:s)?|vlan(?:s)?|inter[- ]?vlan|router[- ]on[- ]a[- ]stick|trunk|ospf|eigrp|bgp|rip(?:v2)?|stp|etherchannel|hsrp|dmz|pare[- ]?feu|asa\s*\d*|sekou_network)\b/iu';
+    $asksTopoRedo = preg_match('/\b(?:topologie|sch[eé]ma|r[eé]seau|c[aâ]blage|config(?:uration)?|cli|refais|recommence|corrige|ajoute|modifie|affiche|dessine)\b/iu', $probe) === 1;
+    $isNetDirect = preg_match($netTopoRegex, $probe) === 1;
+    $isNetContext = !$isNetDirect && $asksTopoRedo && $contextHint !== '' && preg_match($netTopoRegex, $contextHint) === 1;
+
+    if ($isNetDirect || $isNetContext) {
+        return [
+            'intent'    => 'diagram',
+            'directive' => "<visualization_policy>\nINTENTION DÉTECTÉE : Topologie réseau Cisco Packet Tracer.\nUtilise OBLIGATOIREMENT le bloc JSON [[SEKOU_NETWORK]]...[[/SEKOU_NETWORK]] avec les clés exactes `title`, `devices` (`{id, type, model, label, ip, x, y}`), `links` (`{from, from_port, to, to_port, cable, label, status}`), `zones` et `configs` (commandes CLI Cisco IOS par équipement). N'ajoute PAS de [[SEKOU_CHART]] ni de diagramme Mermaid.\n</visualization_policy>",
         ];
     }
 
