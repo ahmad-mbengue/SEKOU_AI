@@ -238,8 +238,8 @@ if ($cached !== null) {
         'files'                => $files,
         'history'              => $history,
         'payload'              => $payload,
-        'allow_search'         => true,
-        'timeout_seconds'      => 45,
+        'allow_search'         => empty($ragHits),
+        'timeout_seconds'      => 65,
         'correlation_id'       => $correlationId,
         'orchestrator_enabled' => (bool) ($config['orchestrator_enabled'] ?? true),
     ], $ragHits, $turnAnalysis);

@@ -154,7 +154,8 @@ final class AiGateway {
                 continue;
             }
             $provider = $this->providers[$provCode];
-            $callTimeout = ($idx < $totalCand - 1) ? min($timeout, 25) : $timeout;
+            // Garde le timeout complet pour éviter d'avorter prématurément les réponses Gemini (thinking + RAG + Search)
+            $callTimeout = $timeout;
 
             $req = new AiRequest(
                 operationType: $operationType,
@@ -220,11 +221,16 @@ final class AiGateway {
         }
         unset($logPdo);
 
+        $errCode = $lastResp?->error?->code ?? 'provider_error';
+        $userErrMsg = $errCode === 'timeout_uncertain'
+            ? "Le service IA met trop de temps à répondre (délai de {$timeout}s dépassé). Clique sur « Réessayer » ou passe en mode Rapide."
+            : ($lastResp?->error?->message ?? 'Fournisseur IA temporairement indisponible.');
+
         return [
             'ok'             => false,
-            'http_status'    => 502,
-            'code'           => $lastResp?->error?->code ?? 'provider_error',
-            'error'          => $lastResp?->error?->message ?? 'Fournisseur IA temporairement indisponible.',
+            'http_status'    => $errCode === 'timeout_uncertain' ? 504 : 502,
+            'code'           => $errCode,
+            'error'          => $userErrMsg,
             'response'       => $lastResp,
             'requested_mode' => $route['requested_mode'],
             'resolved_tier'  => $route['resolved_tier'],
