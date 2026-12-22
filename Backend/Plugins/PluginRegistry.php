@@ -9,11 +9,13 @@ require_once __DIR__ . '/ProExporterPlugin.php';
 require_once __DIR__ . '/DigitalCircuitPlugin.php';
 require_once __DIR__ . '/PacketTracerPlugin.php';
 require_once __DIR__ . '/GraphTheoryPlugin.php';
+require_once __DIR__ . '/MeriseMctPlugin.php';
 
 final class PluginRegistry {
     /** @return SekouPluginInterface[] */
     public static function all(): array {
         return [
+            new MeriseMctPlugin(),
             new GraphTheoryPlugin(),
             new PacketTracerPlugin(),
             new DigitalCircuitPlugin(),

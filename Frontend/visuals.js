@@ -5098,6 +5098,596 @@
     return card;
   }
 
+  // ===== MOTEUR GRAPHIQUE NATIF MERISE MCT (Formalisme exact ESP Dakar / Pr. Samba DIAW) =====
+  let mctSeq = 0;
+
+  function wrapSvgTextLines(text, maxChars = 22, maxLines = 3) {
+    const clean = String(text || "").replace(/\s+/g, " ").trim();
+    if (!clean) return [""];
+    const words = clean.split(" ");
+    const lines = [];
+    let cur = "";
+    for (const w of words) {
+      if (!cur) {
+        cur = w;
+      } else if ((cur.length + 1 + w.length) <= maxChars) {
+        cur += " " + w;
+      } else {
+        lines.push(cur);
+        cur = w;
+        if (lines.length >= maxLines - 1) break;
+      }
+    }
+    if (cur) {
+      const restIdx = words.indexOf(cur.split(" ")[0]);
+      if (lines.length === maxLines - 1 && restIdx !== -1) {
+        // Garde la fin sur la dernière ligne sans perte silencieuse courte
+        lines.push(cur);
+      } else {
+        lines.push(cur);
+      }
+    }
+    // Recalcule proprement si on a coupé avant la fin des mots
+    const joinedLen = lines.join(" ").length;
+    if (joinedLen < clean.length && lines.length === maxLines) {
+      const rebuilt = [];
+      let line = "";
+      for (const w of words) {
+        if (!line) line = w;
+        else if (line.length + 1 + w.length <= maxChars || rebuilt.length >= maxLines - 1) line += " " + w;
+        else {
+          rebuilt.push(line);
+          line = w;
+        }
+      }
+      if (line) rebuilt.push(line);
+      return rebuilt;
+    }
+    return lines;
+  }
+
+  function normalizeMctSpec(rawSpec) {
+    let s = rawSpec && typeof rawSpec === "object" ? rawSpec : {};
+    if (!Array.isArray(s.operations) && !Array.isArray(s.opérations)) {
+      if (s.mct && typeof s.mct === "object") s = s.mct;
+    }
+
+    const title = String(s.title || s.name || s.titre || "MCT — Modèle Conceptuel des Traitements").trim();
+    const rawEvents = Array.isArray(s.events) ? s.events
+      : (Array.isArray(s.evenements) ? s.evenements
+        : (Array.isArray(s.événements) ? s.événements : []));
+
+    const eventsMap = new Map();
+    const events = [];
+    const registerEvent = (re, defaultType = "internal") => {
+      if (typeof re === "string") {
+        const id = re.trim();
+        if (!id) return null;
+        if (eventsMap.has(id)) return eventsMap.get(id);
+        const isExt = /^ext/i.test(id);
+        const ev = {
+          id,
+          code: id,
+          label: id,
+          type: isExt ? "external" : defaultType,
+        };
+        eventsMap.set(id, ev);
+        events.push(ev);
+        return ev;
+      }
+      if (!re || typeof re !== "object") return null;
+      const id = String(re.id || re.code || re.name || re.label || "").trim();
+      if (!id) return null;
+      if (eventsMap.has(id)) return eventsMap.get(id);
+      const rawType = String(re.type || re.kind || re.category || "").trim().toLowerCase();
+      const isExt = rawType.includes("ext") || rawType.includes("declench") || rawType.includes("déclench")
+        || (!rawType && /^ext/i.test(String(re.code || id)));
+      const code = String(re.code || id).trim();
+      const label = String(re.label || re.name || re.nom || re.title || id).trim();
+      const ev = {
+        id,
+        code,
+        label,
+        type: isExt ? "external" : "internal",
+      };
+      eventsMap.set(id, ev);
+      events.push(ev);
+      return ev;
+    };
+
+    rawEvents.forEach((re) => registerEvent(re, "internal"));
+
+    const rawOps = Array.isArray(s.operations) ? s.operations
+      : (Array.isArray(s.opérations) ? s.opérations
+        : (Array.isArray(s.ops) ? s.ops : []));
+
+    const operations = [];
+    rawOps.forEach((ro, idx) => {
+      if (!ro || typeof ro !== "object") return;
+      const id = String(ro.id || ro.code || `OP${idx + 1}`).trim();
+      const name = String(ro.name || ro.nom || ro.title || ro.label || `Opération ${idx + 1}`).trim();
+
+      const rawInputs = Array.isArray(ro.inputs) ? ro.inputs
+        : (Array.isArray(ro.entrees) ? ro.entrees
+          : (Array.isArray(ro.entrées) ? ro.entrées
+            : (Array.isArray(ro.triggers) ? ro.triggers : (ro.input ? [ro.input] : []))));
+      const inputs = [];
+      rawInputs.forEach((inp) => {
+        const ev = registerEvent(inp, "external");
+        if (ev && !inputs.includes(ev.id)) inputs.push(ev.id);
+      });
+
+      const defaultSync = inputs
+        .map((eid) => eventsMap.get(eid)?.code || eid)
+        .join(" et ");
+      const sync = String(ro.sync || ro.synchronisation || ro.synchronization || defaultSync || "Toujours").trim();
+      const syncCondition = String(ro.sync_condition || ro.syncCondition || ro.condition_emission || ro.condition || "").trim();
+
+      const rawActions = Array.isArray(ro.actions) ? ro.actions
+        : (Array.isArray(ro.tasks) ? ro.tasks
+          : (Array.isArray(ro.taches) ? ro.taches
+            : (typeof ro.actions === "string" ? ro.actions.split("\n") : [])));
+      const actions = rawActions.map((a) => String(a || "").trim()).filter(Boolean);
+      if (!actions.length) actions.push(name);
+
+      const rawRules = Array.isArray(ro.rules) ? ro.rules
+        : (Array.isArray(ro.regles) ? ro.regles
+          : (Array.isArray(ro.regles_emission) ? ro.regles_emission
+            : (Array.isArray(ro.emission_rules) ? ro.emission_rules : [])));
+
+      const rules = [];
+      for (const rr of rawRules) {
+        if (!rr || typeof rr !== "object") continue;
+        const rLabel = String(rr.label || rr.name || rr.condition || rr.regle || "Toujours").trim() || "Toujours";
+        const rOutsRaw = Array.isArray(rr.outputs) ? rr.outputs
+          : (Array.isArray(rr.sorties) ? rr.sorties
+            : (Array.isArray(rr.results) ? rr.results
+              : (rr.output ? [rr.output] : (rr.sortie ? [rr.sortie] : (rr.result ? [rr.result] : [])))));
+        const rOuts = [];
+        rOutsRaw.forEach((out) => {
+          const ev = registerEvent(out, "internal");
+          if (ev && !rOuts.includes(ev.id)) rOuts.push(ev.id);
+        });
+        rules.push({ label: rLabel, outputs: rOuts });
+      }
+
+      if (!rules.length) {
+        const fallbackOuts = Array.isArray(ro.outputs) ? ro.outputs : (Array.isArray(ro.sorties) ? ro.sorties : []);
+        const outs = [];
+        fallbackOuts.forEach((o) => {
+          const ev = registerEvent(o, "internal");
+          if (ev) outs.push(ev.id);
+        });
+        rules.push({ label: "Toujours", outputs: outs });
+      }
+
+      operations.push({ id, name, inputs, sync, syncCondition, actions, rules });
+    });
+
+    return { title, events, eventsMap, operations };
+  }
+
+  function renderMctSvg(spec, filterOpIndex = null) {
+    const norm = normalizeMctSpec(spec);
+    const ops = filterOpIndex !== null && norm.operations[filterOpIndex]
+      ? [norm.operations[filterOpIndex]]
+      : norm.operations;
+    const isSingleView = filterOpIndex !== null && ops.length === 1;
+
+    const uid = ++mctSeq;
+    const sans = "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
+    const fillLav = "#aeb5ff";
+    const strokeLav = "#4e569b";
+    const redInk = "#dc2626";
+    const darkInk = "#0f172a";
+
+    // Constantes géométriques fidèles aux slides Pr. Samba DIAW
+    const evRx = 86;
+    const evRy = 34;
+    const opW = 356;
+    const triHalfW = 74;
+    const triH = 38;
+    const centerX = 360;
+
+    let extraRightForCond = 0;
+    for (const op of ops) {
+      if (op.syncCondition) {
+        const condW = Math.min(280, op.syncCondition.length * 6.8 + 20);
+        extraRightForCond = Math.max(extraRightForCond, condW);
+      }
+    }
+
+    const svgW = Math.max(720, centerX + Math.max(opW / 2 + 120, triHalfW + 30 + extraRightForCond + 60));
+
+    const drawnEvents = new Map(); // eventId -> { cx, cy, rx, ry, ev }
+    const shapesSvg = [];
+    const arrowsSvg = [];
+
+    const drawEventOval = (ev, cx, cy) => {
+      const isExt = ev.type === "external";
+      const dash = isExt ? ' stroke-dasharray="8 5"' : "";
+      const labelLines = wrapSvgTextLines(ev.label, 21, 2);
+      const codeStr = ev.code && ev.code.toLowerCase() !== ev.label.toLowerCase() ? `(${ev.code})` : "";
+      const totalLines = labelLines.length + (codeStr ? 1 : 0);
+      const ry = totalLines >= 3 ? 38 : evRy;
+      const rx = Math.max(evRx, Math.min(114, Math.max(...labelLines.map((l) => l.length)) * 4.5 + 28));
+
+      shapesSvg.push(
+        `<ellipse cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" rx="${rx.toFixed(1)}" ry="${ry.toFixed(1)}" fill="${fillLav}" stroke="${strokeLav}" stroke-width="${isExt ? 2.6 : 2.1}"${dash} class="mct-event mct-${ev.type}" />`
+      );
+      const lineH = 15;
+      const startY = cy - ((totalLines - 1) * lineH) / 2 + 4;
+      labelLines.forEach((ln, idx) => {
+        shapesSvg.push(
+          `<text x="${cx.toFixed(1)}" y="${(startY + idx * lineH).toFixed(1)}" text-anchor="middle" font-family="${sans}" font-size="12.5" font-weight="600" fill="${darkInk}">${escapeXmlAttr(ln)}</text>`
+        );
+      });
+      if (codeStr) {
+        shapesSvg.push(
+          `<text x="${cx.toFixed(1)}" y="${(startY + labelLines.length * lineH).toFixed(1)}" text-anchor="middle" font-family="${sans}" font-size="12.5" font-weight="700" fill="${redInk}">${escapeXmlAttr(codeStr)}</text>`
+        );
+      }
+      const rec = { cx, cy, rx, ry, ev };
+      drawnEvents.set(ev.id, rec);
+      return rec;
+    };
+
+    const drawArrowLine = (pts) => {
+      const str = pts.map((p) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(" ");
+      arrowsSvg.push(
+        `<polyline points="${str}" fill="none" stroke="#111827" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#mct-arr-${uid})" />`
+      );
+    };
+
+    let curY = 56;
+    let rightLoopTrack = 0;
+    let leftLoopTrack = 0;
+
+    for (let oi = 0; oi < ops.length; oi++) {
+      const op = ops[oi];
+
+      // 1. Place au-dessus de l'opération les événements d'entrée non encore dessinés
+      const missingInputs = op.inputs.filter((eid) => !drawnEvents.has(eid));
+      if (missingInputs.length) {
+        const count = missingInputs.length;
+        const gapX = 215;
+        const startX = centerX - ((count - 1) * gapX) / 2;
+        missingInputs.forEach((eid, idx) => {
+          const ev = norm.eventsMap.get(eid) || { id: eid, code: eid, label: eid, type: "external" };
+          drawEventOval(ev, startX + idx * gapX, curY);
+        });
+        curY += 74;
+      } else {
+        curY += 24;
+      }
+
+      // 2. Triangle de synchronisation inversé ▼ + condition d'émission rouge à droite
+      const triTopY = curY;
+      const triBotY = triTopY + triH;
+      const syncW = Math.max(triHalfW, Math.min(130, op.sync.length * 4.6 + 34));
+      shapesSvg.push(
+        `<polygon points="${(centerX - syncW).toFixed(1)},${triTopY.toFixed(1)} ${(centerX + syncW).toFixed(1)},${triTopY.toFixed(1)} ${centerX.toFixed(1)},${triBotY.toFixed(1)}" fill="${fillLav}" stroke="${strokeLav}" stroke-width="2" stroke-linejoin="round" class="mct-sync" />`
+      );
+      shapesSvg.push(
+        `<text x="${centerX.toFixed(1)}" y="${(triTopY + 18).toFixed(1)}" text-anchor="middle" font-family="${sans}" font-size="12.5" font-weight="700" fill="${redInk}">${escapeXmlAttr(op.sync)}</text>`
+      );
+
+      if (op.syncCondition) {
+        const condLines = wrapSvgTextLines(op.syncCondition, 36, 2);
+        condLines.forEach((cl, ci) => {
+          shapesSvg.push(
+            `<text x="${(centerX + syncW + 12).toFixed(1)}" y="${(triTopY + 18 + ci * 15).toFixed(1)}" font-family="${sans}" font-size="11.8" font-weight="700" fill="${redInk}">${escapeXmlAttr(cl)}</text>`
+          );
+        });
+      }
+
+      // Flèches des événements d'entrée vers le bord haut du triangle ▼
+      op.inputs.forEach((eid, idx) => {
+        const rec = drawnEvents.get(eid);
+        if (!rec) return;
+        const targetX = op.inputs.length === 1
+          ? centerX
+          : centerX + ((idx / Math.max(1, op.inputs.length - 1)) - 0.5) * (syncW * 0.9);
+        const startY = rec.cy + rec.ry + 2;
+        if (triTopY - startY <= 115 && Math.abs(rec.cx - targetX) <= 230) {
+          drawArrowLine([[rec.cx, startY], [targetX, triTopY - 2]]);
+        } else {
+          // Événement venant d'une opération plus haut -> coude orthogonal propre
+          const elbowY = triTopY - 18;
+          drawArrowLine([[rec.cx, startY], [rec.cx, elbowY], [targetX, elbowY], [targetX, triTopY - 2]]);
+        }
+      });
+
+      // 3. Bloc Opération en 3 compartiments (Nom / Actions / Règles d'émission)
+      const opTopY = triBotY + 4;
+      const opX = centerX - opW / 2;
+
+      const headerTitle = op.name.toUpperCase().startsWith(op.id.toUpperCase())
+        ? op.name
+        : `${op.id}: ${op.name}`;
+      const headerLines = wrapSvgTextLines(headerTitle, 38, 2);
+      const headerH = 18 + headerLines.length * 18;
+
+      // Actions numérotées
+      const formattedActionLines = [];
+      op.actions.forEach((act, ai) => {
+        const prefixed = /^\d+[.)]\s+/.test(act) ? act : `${ai + 1}. ${act}`;
+        const wrapped = wrapSvgTextLines(prefixed, 42, 2);
+        wrapped.forEach((wl, wi) => formattedActionLines.push({ text: wl, indent: wi > 0 }));
+      });
+      const actionsH = Math.max(46, 20 + formattedActionLines.length * 18);
+
+      // Compartiment règles d'émission
+      const ruleCount = Math.max(1, op.rules.length);
+      const ruleW = opW / ruleCount;
+      const ruleWrapped = op.rules.map((r) => wrapSvgTextLines(r.label, Math.max(12, Math.floor(ruleW / 7.2)), 2));
+      const maxRuleLines = Math.max(...ruleWrapped.map((l) => l.length), 1);
+      const rulesH = 22 + maxRuleLines * 17;
+
+      const opTotalH = headerH + actionsH + rulesH;
+      const opBotY = opTopY + opTotalH;
+
+      shapesSvg.push(`<g class="mct-operation">`);
+      shapesSvg.push(`<rect x="${opX.toFixed(1)}" y="${opTopY.toFixed(1)}" width="${opW}" height="${opTotalH}" fill="${fillLav}" stroke="${strokeLav}" stroke-width="2" />`);
+      // Séparateurs horizontaux entre les 3 compartiments
+      shapesSvg.push(`<line x1="${opX.toFixed(1)}" y1="${(opTopY + headerH).toFixed(1)}" x2="${(opX + opW).toFixed(1)}" y2="${(opTopY + headerH).toFixed(1)}" stroke="${strokeLav}" stroke-width="1.5" />`);
+      shapesSvg.push(`<line x1="${opX.toFixed(1)}" y1="${(opTopY + headerH + actionsH).toFixed(1)}" x2="${(opX + opW).toFixed(1)}" y2="${(opTopY + headerH + actionsH).toFixed(1)}" stroke="${strokeLav}" stroke-width="1.5" />`);
+
+      // Texte en-tête OP
+      headerLines.forEach((hl, hi) => {
+        shapesSvg.push(`<text x="${(opX + 14).toFixed(1)}" y="${(opTopY + 22 + hi * 18).toFixed(1)}" font-family="${sans}" font-size="14" font-weight="700" fill="${darkInk}">${escapeXmlAttr(hl)}</text>`);
+      });
+
+      // Texte actions numérotées
+      formattedActionLines.forEach((al, ai) => {
+        const ax = opX + (al.indent ? 30 : 16);
+        const ay = opTopY + headerH + 22 + ai * 18;
+        shapesSvg.push(`<text x="${ax.toFixed(1)}" y="${ay.toFixed(1)}" font-family="${sans}" font-size="13" font-weight="500" fill="${darkInk}">${escapeXmlAttr(al.text)}</text>`);
+      });
+
+      // Cases des règles d'émission + séparateurs verticaux
+      const rulesTopY = opTopY + headerH + actionsH;
+      op.rules.forEach((r, ri) => {
+        if (ri > 0) {
+          const sx = opX + ri * ruleW;
+          shapesSvg.push(`<line x1="${sx.toFixed(1)}" y1="${rulesTopY.toFixed(1)}" x2="${sx.toFixed(1)}" y2="${opBotY.toFixed(1)}" stroke="${strokeLav}" stroke-width="1.5" />`);
+        }
+        const rcx = opX + (ri + 0.5) * ruleW;
+        const lines = ruleWrapped[ri];
+        const rStartY = rulesTopY + (rulesH - (lines.length - 1) * 16) / 2 + 4;
+        lines.forEach((rl, li) => {
+          shapesSvg.push(`<text x="${rcx.toFixed(1)}" y="${(rStartY + li * 16).toFixed(1)}" text-anchor="middle" font-family="${sans}" font-size="13" font-weight="600" fill="${darkInk}">${escapeXmlAttr(rl)}</text>`);
+        });
+      });
+      shapesSvg.push(`</g>`);
+
+      // 4. Événements résultats (nouveaux dessinés dessous, existants reliés par flèche de retour orthogonale propre !)
+      const newOutputs = [];
+      op.rules.forEach((r, ri) => {
+        const rcx = opX + (ri + 0.5) * ruleW;
+        r.outputs.forEach((outId) => {
+          if (!drawnEvents.has(outId) && !newOutputs.some((x) => x.id === outId)) {
+            newOutputs.push({ id: outId, prefX: rcx });
+          }
+        });
+      });
+
+      const outRowY = opBotY + 86;
+      if (newOutputs.length) {
+        if (newOutputs.length === 1) {
+          const ev = norm.eventsMap.get(newOutputs[0].id) || { id: newOutputs[0].id, code: newOutputs[0].id, label: newOutputs[0].id, type: "internal" };
+          drawEventOval(ev, newOutputs[0].prefX, outRowY);
+        } else {
+          const gapOut = Math.max(220, Math.min(280, (svgW - 180) / newOutputs.length));
+          const startOutX = centerX - ((newOutputs.length - 1) * gapOut) / 2;
+          newOutputs.forEach((item, idx) => {
+            const ev = norm.eventsMap.get(item.id) || { id: item.id, code: item.id, label: item.id, type: "internal" };
+            drawEventOval(ev, startOutX + idx * gapOut, outRowY);
+          });
+        }
+      }
+
+      // Flèches sortant de chaque case de règle d'émission vers ses événements résultats
+      op.rules.forEach((r, ri) => {
+        const rcx = opX + (ri + 0.5) * ruleW;
+        r.outputs.forEach((outId) => {
+          const targetRec = drawnEvents.get(outId);
+          if (!targetRec) return;
+          if (targetRec.cy > opBotY) {
+            // Sortie normale vers le bas
+            drawArrowLine([[rcx, opBotY], [targetRec.cx, targetRec.cy - targetRec.ry - 2]]);
+          } else {
+            // Boucle de retour vers un événement déjà dessiné plus haut (ex: OP2 NON Complet -> int 2, OP2 Complet -> int 1)
+            const goRight = targetRec.cx >= centerX - 10;
+            const dropY = opBotY + 26 + (goRight ? rightLoopTrack : leftLoopTrack) * 14;
+            if (goRight) {
+              const railX = Math.min(svgW - 24, Math.max(opX + opW + 44, targetRec.cx + targetRec.rx + 28) + (rightLoopTrack++) * 22);
+              drawArrowLine([
+                [rcx, opBotY],
+                [rcx, dropY],
+                [railX, dropY],
+                [railX, targetRec.cy],
+                [targetRec.cx + targetRec.rx + 3, targetRec.cy],
+              ]);
+            } else {
+              const railX = Math.max(24, Math.min(opX - 44, targetRec.cx - targetRec.rx - 28) - (leftLoopTrack++) * 22);
+              drawArrowLine([
+                [rcx, opBotY],
+                [rcx, dropY],
+                [railX, dropY],
+                [railX, targetRec.cy],
+                [targetRec.cx - targetRec.rx - 3, targetRec.cy],
+              ]);
+            }
+          }
+        });
+      });
+
+      curY = newOutputs.length ? outRowY + 76 : opBotY + 72;
+      if (!isSingleView && oi < ops.length - 1) {
+        curY += 16;
+      }
+    }
+
+    // Légende discrète en bas du MCT
+    const legendY = curY + 12;
+    const svgH = Math.max(320, legendY + 34);
+    const legendSvg = [
+      `<line x1="20" y1="${(legendY - 18).toFixed(1)}" x2="${(svgW - 20).toFixed(1)}" y2="${(legendY - 18).toFixed(1)}" stroke="#e2e8f0" stroke-width="1" />`,
+      `<ellipse cx="44" cy="${legendY.toFixed(1)}" rx="16" ry="8" fill="${fillLav}" stroke="${strokeLav}" stroke-width="1.8" stroke-dasharray="4 3" />`,
+      `<text x="68" y="${(legendY + 4).toFixed(1)}" font-family="${sans}" font-size="11" font-weight="600" fill="#334155">Événement externe (ext)</text>`,
+      `<ellipse cx="242" cy="${legendY.toFixed(1)}" rx="16" ry="8" fill="${fillLav}" stroke="${strokeLav}" stroke-width="1.8" />`,
+      `<text x="266" y="${(legendY + 4).toFixed(1)}" font-family="${sans}" font-size="11" font-weight="600" fill="#334155">Événement interne / résultat (int)</text>`,
+      `<polygon points="470,${(legendY - 6).toFixed(1)} 492,${(legendY - 6).toFixed(1)} 481,${(legendY + 7).toFixed(1)}" fill="${fillLav}" stroke="${strokeLav}" stroke-width="1.6" />`,
+      `<text x="500" y="${(legendY + 4).toFixed(1)}" font-family="${sans}" font-size="11" font-weight="600" fill="#334155">Synchronisation (booléenne)</text>`,
+    ];
+
+    const titleSafe = escapeXmlAttr(norm.title);
+    return [
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${svgW} ${svgH}" width="${svgW}" height="${svgH}" role="img" aria-label="${titleSafe}" class="circuit-svg mct-svg">`,
+      `<defs><marker id="mct-arr-${uid}" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7.5" markerHeight="7.5" orient="auto-start-reverse"><path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#111827" /></marker></defs>`,
+      `<rect x="0" y="0" width="${svgW}" height="${svgH}" rx="10" fill="#ffffff" />`,
+      ...shapesSvg,
+      ...arrowsSvg,
+      ...legendSvg,
+      "</svg>",
+    ].join("");
+  }
+
+  function createMctCard(spec) {
+    const norm = normalizeMctSpec(spec);
+    const title = norm.title || "MCT — Modèle Conceptuel des Traitements";
+    const hasOps = norm.operations.length > 0;
+    const jsonSource = JSON.stringify(spec, null, 2);
+
+    const card = document.createElement("div");
+    card.className = "viz-card mermaid-card circuit-card mct-card";
+
+    const head = document.createElement("div");
+    head.className = "viz-head";
+    const titles = document.createElement("div");
+    const hTitle = document.createElement("div");
+    hTitle.className = "viz-title";
+    hTitle.textContent = title;
+    const hSub = document.createElement("div");
+    hSub.className = "viz-subtitle";
+    hSub.textContent = hasOps
+      ? `MERISE · MCT · ${norm.operations.length} opération${norm.operations.length > 1 ? "s" : ""} · ${norm.events.length} événements`
+      : "MERISE · Modèle Conceptuel des Traitements";
+    titles.append(hTitle, hSub);
+
+    const actions = document.createElement("div");
+    actions.className = "viz-head-actions";
+    const expandBtn = document.createElement("button");
+    expandBtn.type = "button";
+    expandBtn.className = "mermaid-act-pill";
+    expandBtn.textContent = "Agrandir";
+
+    const codeBtn = document.createElement("button");
+    codeBtn.type = "button";
+    codeBtn.className = "mermaid-act-pill";
+    codeBtn.textContent = "Modèle";
+
+    const svgBtn = document.createElement("button");
+    svgBtn.type = "button";
+    svgBtn.className = "mermaid-act-pill";
+    svgBtn.textContent = "SVG";
+
+    const pngBtn = document.createElement("button");
+    pngBtn.type = "button";
+    pngBtn.className = "mermaid-act-pill";
+    pngBtn.textContent = "PNG";
+
+    if (hasOps) {
+      actions.append(expandBtn, codeBtn, svgBtn, pngBtn);
+    } else {
+      actions.append(codeBtn);
+    }
+    head.append(titles, actions);
+    card.appendChild(head);
+
+    // Onglets par opération (Tout | OP1 | OP2 | OP3...) quand >= 2 opérations, comme les slides du cours !
+    const stage = document.createElement("div");
+    stage.className = "mermaid-stage circuit-stage mct-stage";
+    if (hasOps && norm.operations.length > 1) {
+      const bar = document.createElement("div");
+      bar.className = "mct-op-tabs";
+      const allBtn = document.createElement("button");
+      allBtn.type = "button";
+      allBtn.className = "mct-op-tab active";
+      allBtn.textContent = "MCT complet";
+      const tabButtons = [allBtn];
+      const setView = (opIdx) => {
+        stage.innerHTML = renderMctSvg(norm, opIdx);
+        tabButtons.forEach((b, bi) => b.classList.toggle("active", (opIdx === null && bi === 0) || (opIdx !== null && bi === opIdx + 1)));
+      };
+      allBtn.addEventListener("click", () => setView(null));
+      bar.appendChild(allBtn);
+      norm.operations.forEach((op, idx) => {
+        const ob = document.createElement("button");
+        ob.type = "button";
+        ob.className = "mct-op-tab";
+        ob.textContent = op.id || `OP${idx + 1}`;
+        ob.addEventListener("click", () => setView(idx));
+        bar.appendChild(ob);
+        tabButtons.push(ob);
+      });
+      card.appendChild(bar);
+    }
+
+    if (hasOps) {
+      stage.innerHTML = renderMctSvg(norm, null);
+    } else {
+      const fb = document.createElement("div");
+      fb.className = "mermaid-fallback";
+      fb.textContent = "Aucune opération MCT exploitable n'a été trouvée. Clique sur « Modèle » pour inspecter les données ou demande à Sekou de régénérer le MCT.";
+      stage.appendChild(fb);
+    }
+    card.appendChild(stage);
+
+    const touchHint = document.createElement("div");
+    touchHint.className = "diagram-touch-hint";
+    touchHint.textContent = "Glisse ↔ pour parcourir · Appuie sur le MCT pour zoomer";
+    if (hasOps) card.appendChild(touchHint);
+
+    let tapStart = null;
+    stage.addEventListener("touchstart", (e) => {
+      const t = e.touches && e.touches[0];
+      tapStart = t ? { x: t.clientX, y: t.clientY } : null;
+    }, { passive: true });
+    stage.addEventListener("touchend", (e) => {
+      const t = e.changedTouches && e.changedTouches[0];
+      if (!tapStart || !t) return;
+      if (Math.hypot(t.clientX - tapStart.x, t.clientY - tapStart.y) < 10) {
+        openMermaidLightbox(stage.innerHTML, title);
+      }
+      tapStart = null;
+    }, { passive: true });
+
+    const sourceBox = document.createElement("pre");
+    sourceBox.className = "md-pre mermaid-source";
+    sourceBox.hidden = true;
+    const sourceCode = document.createElement("code");
+    sourceCode.textContent = jsonSource;
+    sourceBox.appendChild(sourceCode);
+    card.appendChild(sourceBox);
+
+    codeBtn.addEventListener("click", () => {
+      sourceBox.hidden = !sourceBox.hidden;
+      codeBtn.textContent = sourceBox.hidden ? "Modèle" : "Masquer";
+    });
+    expandBtn.addEventListener("click", () => openMermaidLightbox(stage.innerHTML, title));
+    svgBtn.addEventListener("click", () => {
+      const blob = new Blob([stage.innerHTML], { type: "image/svg+xml;charset=utf-8" });
+      const u = URL.createObjectURL(blob);
+      downloadDataUrl(u, "mct_merise_sekou.svg");
+      setTimeout(() => URL.revokeObjectURL(u), 1000);
+    });
+    pngBtn.addEventListener("click", () => exportSvgAsPng(stage.querySelector("svg"), "mct_merise_sekou.png"));
+
+    return card;
+  }
+
   window.SekouVisuals = {
     compileMathExpr,
     createChartCard,
@@ -5115,6 +5705,9 @@
     createTheoryGraphCard,
     normalizeTheoryGraphSpec,
     renderTheoryGraphSvg,
+    createMctCard,
+    normalizeMctSpec,
+    renderMctSvg,
     sanitizeMermaidCode,
     parseUseCaseModel,
     renderUseCaseSvg,

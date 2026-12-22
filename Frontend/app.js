@@ -1945,6 +1945,7 @@ function cleanTextForSpeech(t) {
     .replace(/\[\[SEKOU_CIRCUIT\]\][\s\S]*?\[\[\/SEKOU_CIRCUIT\]\]/g, " ")
     .replace(/\[\[SEKOU_NETWORK\]\][\s\S]*?\[\[\/SEKOU_NETWORK\]\]/g, " ")
     .replace(/\[\[SEKOU_THEORY_GRAPH\]\][\s\S]*?\[\[\/SEKOU_THEORY_GRAPH\]\]/g, " ")
+    .replace(/\[\[SEKOU_MCT\]\][\s\S]*?\[\[\/SEKOU_MCT\]\]/g, " ")
     .replace(/\[\[SEKOU_DIAGRAM\]\][\s\S]*?\[\[\/SEKOU_DIAGRAM\]\]/g, " ")
     .replace(/```mermaid[\s\S]*?```/gi, " ")
     .replace(/\[\[SEKOU_RENDERED_IMAGE:[^\]]+\]\]/g, " ")

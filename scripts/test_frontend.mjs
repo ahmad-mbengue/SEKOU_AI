@@ -808,6 +808,86 @@ assertTrue(
     circGtSvg.includes("<path d=\"M ") && circGtSvg.includes("0.5") && circGtSvg.includes("d=7"),
     "Graphe natif [[SEKOU_THEORY_GRAPH]] (Circulaire : arcs bidirectionnels courbés + boucle réflexive + poids) OK"
   );
+
+  // 16. Moteur natif MERISE MCT [[SEKOU_MCT]] : cas d'étude complet Pré-inscriptions (cours Pr. Samba DIAW — ESP)
+  const mctContainer = new FakeElement("div");
+  const mctSpec = {
+    title: "MCT — Gestion des Pré-inscriptions (ESP)",
+    events: [
+      { id: "ext1", code: "ext 1", label: "Dépôt de Dossier", type: "external" },
+      { id: "ext2", code: "ext 2", label: "Complément du dossier", type: "external" },
+      { id: "ext3", code: "ext 3", label: "Date du jour", type: "external" },
+      { id: "int1", code: "int 1", label: "Pré-inscription validée", type: "internal" },
+      { id: "int2", code: "int 2", label: "Dossier mis en attente", type: "internal" },
+      { id: "int3", code: "int 3", label: "Dossier rejeté", type: "internal" },
+      { id: "int4", code: "int 4", label: "Dossier supprimé", type: "internal" },
+    ],
+    operations: [
+      {
+        id: "OP1",
+        name: "Traitement du Dossier",
+        inputs: ["ext1"],
+        sync: "ext 1",
+        actions: ["Vérification complétude des pièces", "Avis"],
+        rules: [
+          { label: "Complet", outputs: ["int1"] },
+          { label: "NON Complet", outputs: ["int2"] },
+        ],
+      },
+      {
+        id: "OP2",
+        name: "Re-Traitement du Dossier",
+        inputs: ["ext2", "int2"],
+        sync: "ext 2 et int 2",
+        sync_condition: "ext2.NumDossier = int2.NumDossier",
+        actions: ["Vérification des pièces", "Avis"],
+        rules: [
+          { label: "Complet", outputs: ["int1"] },
+          { label: "NON Complet", outputs: ["int2"] },
+        ],
+      },
+      {
+        id: "OP3",
+        name: "Rejet Dossier",
+        inputs: ["ext3", "int2"],
+        sync: "ext 3 et int 2",
+        sync_condition: "ext3 = int2.JJ/MM/AAAA + 15 à 00 heures",
+        actions: ["Vérifier le délai", "Rejet motivé"],
+        rules: [{ label: "Toujours", outputs: ["int3"] }],
+      },
+      {
+        id: "OP4",
+        name: "Suppression Dossier",
+        inputs: ["ext2", "int3"],
+        sync: "ext 2 et int 3",
+        sync_condition: "ext2.NumDossier = int3.NumDossier",
+        actions: ["Supprimer le dossier"],
+        rules: [{ label: "Toujours", outputs: ["int4"] }],
+      },
+    ],
+  };
+  sandbox.SekouMarkdown.renderFormattedText(
+    mctContainer,
+    `MCT :\n\n[[SEKOU_MCT]]\n${JSON.stringify(mctSpec)}\n[[/SEKOU_MCT]]`,
+    true
+  );
+  const mctStage = mctContainer.findAll((el) => el.className.includes("mct-stage"))[0];
+  const mctSvg = mctStage?.innerHTML || "";
+  const mctTabs = mctContainer.findAll((el) => el.className.split(/\s+/).includes("mct-op-tab"));
+  assertTrue(
+    mctSvg.includes("<svg") &&
+      mctSvg.includes("mct-external") &&
+      mctSvg.includes("mct-internal") &&
+      mctSvg.includes("mct-sync") &&
+      mctSvg.includes("mct-operation") &&
+      mctSvg.includes('stroke-dasharray="8 5"') &&
+      mctSvg.includes("ext2.NumDossier = int2.NumDossier") &&
+      mctSvg.includes("OP1: Traitement du Dossier") &&
+      mctSvg.includes("NON Complet") &&
+      mctSvg.includes("Toujours") &&
+      mctTabs.length === 5,
+    "MCT MERISE [[SEKOU_MCT]] (Pré-inscriptions OP1..OP4, ovales ext/int, synchro ▼, conditions rouges, règles et 5 onglets) OK"
+  );
 }
 
 console.log(`\nRésultat Frontend : ${passed} réussi(s), ${failed} échoué(s).`);

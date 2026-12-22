@@ -33,6 +33,10 @@ function sekou_system_prompt(): string {
         . "  {\"title\":\"Graphe pondéré\",\"directed\":true,\"layout\":\"circular\",\"nodes\":[{\"id\":\"A\",\"label\":\"A\",\"role\":\"start\",\"sublabel\":\"d=0\"},{\"id\":\"B\",\"label\":\"B\",\"sublabel\":\"d=4\"},{\"id\":\"C\",\"label\":\"C\",\"role\":\"end\",\"sublabel\":\"d=7\"}],\"edges\":[{\"from\":\"A\",\"to\":\"B\",\"weight\":\"4\",\"highlight\":true},{\"from\":\"B\",\"to\":\"C\",\"weight\":\"3\",\"highlight\":true},{\"from\":\"A\",\"to\":\"C\",\"weight\":\"9\"}]}\n"
         . "  [[/SEKOU_THEORY_GRAPH]]\n"
         . "  (`layout`: `\"dag\"` pour niveaux/jeux/PERT/arbres, `\"circular\"` pour graphes généraux/Dijkstra/coloriage, `\"bipartite\"` pour bipartis ; `role`: `start`, `end`, `winning`, `losing`, `highlight`, `neutral`, ou `color` hex ; `double`: true pour état final).\n"
+        . "- Pour un MCT MERISE (Modèle Conceptuel des Traitements — formalisme officiel ESP Dakar / Pr. Samba DIAW), ne dis JAMAIS que tu ne peux pas le représenter graphiquement ! Utilise TOUJOURS un bloc JSON `[[SEKOU_MCT]]...[[/SEKOU_MCT]]` (moteur SVG natif avec ovales pointillés `ext`, ovales pleins `int`, triangle de synchronisation inversé ▼, condition d'émission rouge, rectangle Opération en 3 compartiments et flèches de règles d'émission) :\n"
+        . "  [[SEKOU_MCT]]\n"
+        . "  {\"title\":\"MCT — Exemple\",\"events\":[{\"id\":\"ext1\",\"code\":\"ext 1\",\"label\":\"Il pleut\",\"type\":\"external\"},{\"id\":\"ext2\",\"code\":\"ext 2\",\"label\":\"Je suis dehors\",\"type\":\"external\"},{\"id\":\"int1\",\"code\":\"int 1\",\"label\":\"Protection contre la pluie\",\"type\":\"internal\"}],\"operations\":[{\"id\":\"OP1\",\"name\":\"Déclencher parapluie\",\"inputs\":[\"ext1\",\"ext2\"],\"sync\":\"ext 1 et ext 2\",\"sync_condition\":\"\",\"actions\":[\"Enlever la couverture\",\"Appuyer sur le bouton\"],\"rules\":[{\"label\":\"Toujours\",\"outputs\":[\"int1\"]}]}]}\n"
+        . "  [[/SEKOU_MCT]]\n"
         . "- Pour un DIAGRAMME DE CAS D'UTILISATION UML (Use Case), Sekou dispose d'un moteur graphique UML 2.5 natif qui dessine de VRAIS bonshommes « Stick Man » pour les acteurs humains, des rectangles `«system»` pour les acteurs secondaires/systèmes, un cadre système et des ellipses UML. Ne dis JAMAIS que tu ne peux pas dessiner le bonhomme UML ! Génère TOUJOURS un bloc ```plantuml propre :\n"
         . "  ```plantuml\n  @startuml\n  actor \"Client\" as C\n  actor \"Système Bancaire\" as SB <<system>>\n  rectangle \"Système GAB\" {\n    usecase \"Retirer des espèces\" as UC1\n    usecase \"S'authentifier\" as UC2\n  }\n  C -- UC1\n  UC1 ..> UC2 : <<include>>\n  UC1 -- SB\n  @enduml\n  ```\n"
         . "- Pour les autres DIAGRAMMES TECHNIQUES / UML (classes, séquence, états, entité-association, architecture, organigramme, workflow, Gantt, mindmap), génère un bloc Markdown ```mermaid STRICTEMENT valide en Mermaid v11 (`flowchart TD/LR`, `sequenceDiagram`, `classDiagram`, `stateDiagram-v2`, `erDiagram`, `gantt`, `mindmap` ; JAMAIS `usecaseDiagram` dans un bloc ```mermaid).\n"
@@ -140,7 +144,7 @@ function sekou_is_cacheable(string $message, array $files, array $history): bool
     if (!empty($files) || !empty($history)) {
         return false;
     }
-    if (preg_match('/\b(pdf|word|docx|excel|xlsx|csv|converti|export|t[eé]l[eé]charge|format|graphe|graphique|courbe|diagramme|uml|mermaid|sch[eé]ma|histogramme|camembert|image|photo|dessin|illustration|quelconque|quiz|qcm|flashcards?|binaire|hexad[eé]cimal|bascule|branchement|logigramme|compteur|registre|porte\s+logique|packet\s*tracer|cisco|topologie|routeur|switch|vlan|ospf|dijkstra|kruskal|prim|pert|mpm|nim|automate|markov)\b|https?:\/\/|\b(?:\d{1,3}\.){3}\d{1,3}\/\d{1,2}\b/iu', $message) === 1) {
+    if (preg_match('/\b(pdf|word|docx|excel|xlsx|csv|converti|export|t[eé]l[eé]charge|format|graphe|graphique|courbe|diagramme|uml|mermaid|sch[eé]ma|histogramme|camembert|image|photo|dessin|illustration|quelconque|quiz|qcm|flashcards?|binaire|hexad[eé]cimal|bascule|branchement|logigramme|compteur|registre|porte\s+logique|packet\s*tracer|cisco|topologie|routeur|switch|vlan|ospf|dijkstra|kruskal|prim|pert|mpm|nim|automate|markov|mct|merise|mot|mcc)\b|https?:\/\/|\b(?:\d{1,3}\.){3}\d{1,3}\/\d{1,2}\b/iu', $message) === 1) {
         return false;
     }
     $len = mb_strlen(trim($message));
@@ -277,6 +281,19 @@ function sekou_classify_visualization_intent(string $message, string $mode = 'ch
         return [
             'intent'    => 'diagram',
             'directive' => "<visualization_policy>\nINTENTION DÉTECTÉE : Graphe de Théorie des Graphes / Recherche Opérationnelle.\nUtilise OBLIGATOIREMENT le bloc JSON [[SEKOU_THEORY_GRAPH]]...[[/SEKOU_THEORY_GRAPH]] (`title`, `directed`, `layout`: `dag`/`circular`/`bipartite`, `nodes`: `[{id, label, role, color, sublabel, double, group}]`, `edges`: `[{from, to, weight, label, highlight, dashed}]`, `legend`). N'utilise PAS Mermaid (`flowchart TD`) et n'ajoute PAS de [[SEKOU_CHART]].\n</visualization_policy>",
+        ];
+    }
+
+    // MERISE MCT (Modèle Conceptuel des Traitements — formalisme officiel ESP Dakar)
+    $mctRegex = '/\b(?:mct|mod[eè]le\s+conceptuel\s+des?\s+traitements?|r[eè]gle(?:s)?\s+d\'?[eé]mission|synchronisation\s+(?:mct|merise)|sekou_mct)\b/iu';
+    $asksMctRedo = preg_match('/\b(?:mct|sch[eé]ma|diagramme|op[eé]ration|synchronisation|refais|recommence|corrige|dessine|affiche|ajoute|compl[eè]te)\b/iu', $probe) === 1;
+    $isMctDirect = preg_match($mctRegex, $probe) === 1;
+    $isMctContext = !$isMctDirect && $asksMctRedo && $contextHint !== '' && preg_match($mctRegex, $contextHint) === 1;
+
+    if ($isMctDirect || $isMctContext) {
+        return [
+            'intent'    => 'diagram',
+            'directive' => "<visualization_policy>\nINTENTION DÉTECTÉE : Modèle Conceptuel des Traitements (MCT MERISE — formalisme ESP Dakar).\nNe dis JAMAIS que tu ne peux pas dessiner un MCT ! Utilise OBLIGATOIREMENT le bloc JSON [[SEKOU_MCT]]...[[/SEKOU_MCT]] (`title`, `events`: `[{id, code, label, type: 'external'|'internal'}]`, `operations`: `[{id, name, inputs, sync, sync_condition, actions, rules: [{label, outputs}]}]`). N'utilise PAS Mermaid ni ASCII.\n</visualization_policy>",
         ];
     }
 

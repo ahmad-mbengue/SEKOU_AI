@@ -741,5 +741,19 @@ assert_true(
     'Plugin Théorie des Graphes : déclenché sur Nim/Dijkstra et routé vers [[SEKOU_THEORY_GRAPH]] (sans Mermaid)'
 );
 
+$plMct = PluginRegistry::runEnabledPlugins(
+    null,
+    ['id' => 1, 'preferences_json' => ['enabled_plugins' => ['merise_mct' => true]]],
+    'Construis le MCT complet pour la gestion des pré-inscriptions universitaires.'
+);
+$mctIds = array_map(static fn($p) => $p['id'], $plMct['used_plugins']);
+$vizMct = sekou_classify_visualization_intent('Fais-moi le modèle conceptuel des traitements (MCT) de ce cas', 'chat', []);
+assert_true(
+    in_array('merise_mct', $mctIds, true)
+        && $vizMct['intent'] === 'diagram'
+        && strpos($vizMct['directive'], '[[SEKOU_MCT]]') !== false,
+    'Plugin MERISE MCT : déclenché sur demande de MCT et routé vers [[SEKOU_MCT]] (formalisme ESP Pr. Samba DIAW)'
+);
+
 echo "\nRésultat : $passed réussi(s), $failed échoué(s).\n";
 exit($failed > 0 ? 1 : 0);
